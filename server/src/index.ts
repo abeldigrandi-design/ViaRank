@@ -33,6 +33,58 @@ app.get("/.well-known/assetlinks.json", (_req, res) => {
     }
   ]);
 });
+app.get("/invitacion/:groupId", (req, res) => {
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+
+  return res.send(`<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invitación a un grupo - ViaRank</title>
+<style>
+* { box-sizing: border-box; }
+body {
+  margin: 0; min-height: 100vh;
+  display: flex; align-items: center;
+  justify-content: center; padding: 24px;
+  font-family: Arial, sans-serif;
+  color: white;
+  background: linear-gradient(160deg,#071629,#123a63);
+}
+main {
+  width: 100%; max-width: 420px;
+  padding: 30px 22px; text-align: center;
+  border-radius: 20px;
+  background: rgba(255,255,255,.07);
+  border: 1px solid #258bd0;
+}
+h1 { color: #ff942f; font-size: 38px; }
+p { line-height: 1.6; }
+a {
+  display: block; padding: 16px;
+  border-radius: 12px; background: #168743;
+  color: white; text-decoration: none;
+  font-weight: bold;
+}
+</style>
+</head>
+<body>
+<main>
+<h1>ViaRank</h1>
+<h2>¡Te invitaron a un grupo deportivo!</h2>
+<p>Instalá ViaRank y registrate para participar.</p>
+<a href="https://play.google.com/store/apps/details?id=com.viarank.app">
+Instalar ViaRank desde Google Play
+</a>
+<p>Después, volvé a tocar la invitación original de WhatsApp para sumarte al grupo.</p>
+</main>
+</body>
+</html>`);
+});
 app.get("/invitacion/:groupId/:eventId", (req, res) => {
   const { groupId, eventId } = req.params;
 
@@ -4839,6 +4891,14 @@ if (!userId) {
         return res.status(404).json({
           error:
             "C├â┬│digo de grupo inv├â┬ílido",
+        });
+      }
+
+      const expectedGroupId = String(req.body.expectedGroupId || "").trim();
+
+      if (expectedGroupId && group.id !== expectedGroupId) {
+        return res.status(400).json({
+          error: "El código de invitación no corresponde al grupo solicitado",
         });
       }
 
