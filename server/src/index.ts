@@ -6686,6 +6686,41 @@ app.post(
         foodTimes: details.foodTimes && typeof details.foodTimes === "object" && !Array.isArray(details.foodTimes) ? Object.fromEntries(Object.entries(details.foodTimes).filter(([k,v]) => ["Desayuno","Almuerzo","Merienda","Cena"].includes(k) && typeof v === "string").map(([k,v])=>[k,String(v).slice(0,5)])) : {},
         equipmentText: typeof details.equipmentText === "string" ? details.equipmentText.slice(0,4000) : "",
         disclaimer: typeof details.disclaimer === "string" ? details.disclaimer.slice(0,5000) : "",
+        sports: Array.isArray(details.sports)
+          ? [...new Set<string>(
+              details.sports.filter(
+                (sport: unknown): sport is string =>
+                  typeof sport === "string" &&
+                  ["Ciclismo", "Carrera", "Caminata", "Senderismo", "Nataci\u00f3n", "Kayak", "Remo", "Vela", "Windsurf", "Silla de ruedas", "Triatl\u00f3n"].includes(sport)
+              )
+            )].slice(0, 11)
+          : ([] as string[]),
+        sportDetails:
+          details.sportDetails &&
+          typeof details.sportDetails === "object" &&
+          !Array.isArray(details.sportDetails)
+            ? Object.fromEntries(
+                Object.entries(details.sportDetails)
+                  .filter(([sport, value]) =>
+                    ["Ciclismo", "Carrera", "Caminata", "Senderismo", "Nataci\u00f3n", "Kayak", "Remo", "Vela", "Windsurf", "Silla de ruedas", "Triatl\u00f3n"].includes(sport) &&
+                    value !== null &&
+                    typeof value === "object" &&
+                    !Array.isArray(value)
+                  )
+                  .map(([sport, value]) => [
+                    sport,
+                    Object.fromEntries(
+                      Object.entries(value as Record<string, unknown>)
+                        .filter(([key, item]) =>
+                          /^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(key) &&
+                          typeof item === "string"
+                        )
+                        .slice(0, 20)
+                        .map(([key, item]) => [key, String(item).slice(0, 500)])
+                    )
+                  ])
+              )
+            : {},
       } : null;
       const event = await prisma.groupEvent.create({
         data: {
@@ -6853,6 +6888,41 @@ app.patch("/api/groups/:groupId/events/:eventId", async (req, res) => {
         foodTimes: details.foodTimes && typeof details.foodTimes === "object" && !Array.isArray(details.foodTimes) ? Object.fromEntries(Object.entries(details.foodTimes).filter(([k,v]) => ["Desayuno","Almuerzo","Merienda","Cena"].includes(k) && typeof v === "string").map(([k,v]) => [k, String(v).slice(0,5)])) : {},
         equipmentText: typeof details.equipmentText === "string" ? details.equipmentText.slice(0,4000) : "",
         disclaimer: typeof details.disclaimer === "string" ? details.disclaimer.slice(0,5000) : "",
+        sports: Array.isArray(details.sports)
+          ? [...new Set<string>(
+              details.sports.filter(
+                (sport: unknown): sport is string =>
+                  typeof sport === "string" &&
+                  ["Ciclismo", "Carrera", "Caminata", "Senderismo", "Nataci\u00f3n", "Kayak", "Remo", "Vela", "Windsurf", "Silla de ruedas", "Triatl\u00f3n"].includes(sport)
+              )
+            )].slice(0, 11)
+          : ([] as string[]),
+        sportDetails:
+          details.sportDetails &&
+          typeof details.sportDetails === "object" &&
+          !Array.isArray(details.sportDetails)
+            ? Object.fromEntries(
+                Object.entries(details.sportDetails)
+                  .filter(([sport, value]) =>
+                    ["Ciclismo", "Carrera", "Caminata", "Senderismo", "Nataci\u00f3n", "Kayak", "Remo", "Vela", "Windsurf", "Silla de ruedas", "Triatl\u00f3n"].includes(sport) &&
+                    value !== null &&
+                    typeof value === "object" &&
+                    !Array.isArray(value)
+                  )
+                  .map(([sport, value]) => [
+                    sport,
+                    Object.fromEntries(
+                      Object.entries(value as Record<string, unknown>)
+                        .filter(([key, item]) =>
+                          /^[a-zA-Z][a-zA-Z0-9]{0,39}$/.test(key) &&
+                          typeof item === "string"
+                        )
+                        .slice(0, 20)
+                        .map(([key, item]) => [key, String(item).slice(0, 500)])
+                    )
+                  ])
+              )
+            : {},
       };
     }
     if (Object.keys(data).length === 0) return res.status(400).json({ error: "No hay cambios para guardar" });
@@ -6871,8 +6941,13 @@ app.patch("/api/groups/:groupId/events/:eventId/publication", async (req, res) =
     if (!userId) return res.status(401).json({ error: "Usuario no autenticado" });
     if (!(await canManageGroupEvents(groupId, userId, eventId))) return res.status(403).json({ error: "No ten├®s permiso para publicar eventos" });
     if (!["DRAFT", "PUBLISHED"].includes(req.body.publicationStatus)) return res.status(400).json({ error: "Publicaci├│n inv├ílida" });
-    const existing = await prisma.groupEvent.findFirst({ where: { id: eventId, groupId }, select: { id: true } });
+    const existing = await prisma.groupEvent.findFirst({ where: { id: eventId, groupId }, select: { id: true, publicationStatus: true } });
     if (!existing) return res.status(404).json({ error: "Evento no encontrado" });
+    if (existing.publicationStatus === "PUBLISHED" && req.body.publicationStatus === "DRAFT") {
+      return res.status(409).json({
+        error: "Un evento publicado no puede volver a borrador."
+      });
+    }
     const event = await prisma.groupEvent.update({ where: { id: eventId }, data: { publicationStatus: req.body.publicationStatus } });
     return res.json({ success: true, event });
   } catch (error) {
