@@ -4760,7 +4760,7 @@ if (isSuperAdmin) {
             events: {
               where: {
                 eventDate: {
-                  gte: new Date(),
+                  gte: new Date(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) + "T00:00:00.000Z"),
                 },
               },
               orderBy: {
@@ -4783,7 +4783,7 @@ if (isSuperAdmin) {
         by: ["groupId"],
         where: {
           groupId: { in: groups.map((group) => group.id) },
-          eventDate: { gte: ahora },
+          eventDate: { gte: new Date(new Intl.DateTimeFormat("en-CA", { timeZone: "America/Argentina/Buenos_Aires", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date()) + "T00:00:00.000Z") },
           publicationStatus: "PUBLISHED",
           status: { not: "SUSPENDED" },
         },
