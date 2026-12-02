@@ -3477,6 +3477,129 @@ case "Wheelchair":
    ACTIVIDADES REGISTRADAS CON VIARANK
 ========================================================= */
 
+
+/* =========================================================
+   IMPORTACION DE ACTIVIDADES DESDE HEALTH CONNECT
+========================================================= */
+
+app.post("/api/activities/health-connect", async (req, res) => {
+  try {
+    const userId = getAuthenticatedUserId(req);
+
+    if (!userId) {
+      return res.status(401).json({
+        error: "Sesion no valida",
+      });
+    }
+
+    const user = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, role: true },
+    });
+
+    if (!user?.isActive || user.role !== "SUPER_ADMIN") {
+      return res.status(403).json({
+        error: "Usuario no habilitado",
+      });
+    }
+
+    const {
+      externalId,
+      origin,
+      type,
+      distance,
+      movingTime,
+      startDate,
+      endDate,
+    } = req.body ?? {};
+
+    const deportes = {
+      RIDE: "Ciclismo",
+      RUN: "Carrera",
+      WALK: "Caminata",
+      HIKE: "Senderismo",
+      SWIM: "Natacion",
+      WHEELCHAIR: "Silla de ruedas",
+      ROW: "Remo",
+      SAIL: "Vela",
+    } as const;
+
+    if (
+      typeof externalId !== "string" ||
+      !externalId.trim() ||
+      externalId.length > 200 ||
+      origin !== "com.fitbit.FitbitMobile" ||
+      !/^[a-zA-Z0-9_.]{1,200}$/.test(origin) ||
+      typeof type !== "string" ||
+      !Object.prototype.hasOwnProperty.call(deportes, type) ||
+      typeof distance !== "number" ||
+      !Number.isFinite(distance) ||
+      distance <= 0 ||
+      typeof movingTime !== "number" ||
+      !Number.isInteger(movingTime) ||
+      movingTime <= 0 || movingTime > 2147483647 ||
+      typeof startDate !== "string" ||
+      typeof endDate !== "string"
+    ) {
+      return res.status(400).json({
+        error: "Actividad Health Connect no valida",
+      });
+    }
+
+    const inicio = new Date(startDate);
+    const fin = new Date(endDate);
+    const duracion = (fin.getTime() - inicio.getTime()) / 1000;
+
+    if (
+      !Number.isFinite(inicio.getTime()) ||
+      !Number.isFinite(fin.getTime()) ||
+      duracion <= 0 ||
+      movingTime > Math.ceil(duracion) ||
+      fin.getTime() > Date.now() + 300000
+    ) {
+      return res.status(400).json({
+        error: "Fechas o duracion no validas",
+      });
+    }
+
+    const sport = type as keyof typeof deportes;
+    const idSeguro = JSON.stringify([userId, origin, externalId]);
+
+    const activity = await prisma.activity.upsert({
+      where: {
+        source_externalId: {
+          source: "GOOGLE_HEALTH",
+          externalId: idSeguro,
+        },
+      },
+      update: {},
+      create: {
+        externalId: idSeguro,
+        source: "GOOGLE_HEALTH",
+        userId,
+        type: sport,
+        name: deportes[sport] + " Health Connect",
+        distance,
+        movingTime,
+        elevationGain: 0,
+        averageSpeed: distance / movingTime,
+        calories: null,
+        startDate: inicio,
+      },
+    });
+
+    return res.json({
+      ok: true,
+      activityId: activity.id,
+    });
+  } catch (error) {
+    console.error("Error importando Health Connect");
+    return res.status(500).json({
+      error: "No se pudo importar la actividad",
+    });
+  }
+});
+
 app.post(
   "/api/activities/viarank",
   async (req, res) => {
