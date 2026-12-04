@@ -3494,10 +3494,10 @@ app.post("/api/activities/health-connect", async (req, res) => {
 
     const user = await prisma.user.findUnique({
       where: { id: userId },
-      select: { isActive: true, role: true },
+      select: { isActive: true, role: true, email: true },
     });
 
-    if (!user?.isActive || user.role !== "SUPER_ADMIN") {
+    if (!user?.isActive || (user.role !== "SUPER_ADMIN" && user.email?.toLowerCase() !== "viarank.app@gmail.com")) {
       return res.status(403).json({
         error: "Usuario no habilitado",
       });
