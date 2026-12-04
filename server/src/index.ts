@@ -1,4 +1,3 @@
-import { isLikelyDuplicate } from "./activityDuplicates.js";
 import { ensureAgendaDeportivaTable } from "./agendaDeportivaMigration.js";
 import { createAgendaDeportivaRoutes } from "./agendaDeportivaRoutes.js";
 import { registerGroupExternalActivities } from "./groupExternalActivities.js";
@@ -3498,10 +3497,7 @@ app.post("/api/activities/health-connect", async (req, res) => {
       select: { isActive: true, role: true, email: true },
     });
 
-    if (!user?.isActive || ![
-      "abeldigrandi@gmail.com",
-      "viarank.app@gmail.com",
-    ].includes(user.email?.toLowerCase() ?? "")) {
+    if (!user?.isActive || !["abeldigrandi@gmail.com", "viarank.app@gmail.com"].includes(user.email?.toLowerCase() ?? "")) {
       return res.status(403).json({
         error: "Usuario no habilitado",
       });
@@ -3569,80 +3565,7 @@ app.post("/api/activities/health-connect", async (req, res) => {
     const sport = type as keyof typeof deportes;
     const idSeguro = JSON.stringify([userId, origin, externalId]);
 
-    const resultado = await prisma.$transaction(async (tx) => {
-      await tx.$queryRaw`
-        SELECT pg_advisory_xact_lock(
-          hashtext(${userId}),
-          20261204
-        )::text
-      `;
-
-      const existente = await tx.activity.findUnique({
-        where: {
-          source_externalId: {
-            source: "GOOGLE_HEALTH",
-            externalId: idSeguro,
-          },
-        },
-      });
-
-      if (existente) {
-        return ({
-          ok: true,
-          activityId: existente.id,
-          status: "already_imported",
-        });
-      }
-
-      const cercanas = await tx.activity.findMany({
-        where: {
-          userId,
-          type: sport,
-          startDate: {
-            gte: new Date(inicio.getTime() - 120000),
-            lte: new Date(inicio.getTime() + 120000),
-          },
-        },
-      });
-
-      const candidata = {
-        userId,
-        source: "GOOGLE_HEALTH:" + origin,
-        type: sport,
-        startDate: inicio,
-        movingTime,
-        distance,
-      };
-
-      const duplicada = cercanas.find(a => {
-        let fuente: string = a.source;
-
-        if (a.source === "GOOGLE_HEALTH" && a.externalId) {
-          try {
-            const datos = JSON.parse(a.externalId);
-            if (Array.isArray(datos) && typeof datos[1] === "string") {
-              fuente = "GOOGLE_HEALTH:" + datos[1];
-            }
-          } catch {
-            fuente = "GOOGLE_HEALTH";
-          }
-        }
-
-        return isLikelyDuplicate(candidata, {
-          ...a,
-          source: fuente,
-        });
-      });
-
-      if (duplicada) {
-        return ({
-          ok: true,
-          status: "possible_duplicate",
-          activityId: duplicada.id,
-        });
-      }
-
-const activity = await tx.activity.upsert({
+    const activity = await prisma.activity.upsert({
       where: {
         source_externalId: {
           source: "GOOGLE_HEALTH",
@@ -3665,13 +3588,10 @@ const activity = await tx.activity.upsert({
       },
     });
 
-    return ({
+    return res.json({
       ok: true,
       activityId: activity.id,
     });
-    });
-
-    return res.json(resultado);
   } catch (error) {
     console.error("Error importando Health Connect");
     return res.status(500).json({
