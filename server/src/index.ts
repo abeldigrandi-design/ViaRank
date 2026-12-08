@@ -89,8 +89,26 @@ app.get("/invitacion/:groupId/:eventId", (req, res) => {
   const { groupId, eventId } = req.params;
 
   if (!groupId || !eventId) {
-    return res.status(400).send("Invitaci├│n inv├ílida");
+    return res.status(400).send("Invitacion invalida");
   }
+
+  const codigo = typeof req.query.codigo === "string"
+    ? req.query.codigo : "";
+
+  const destino = "viarank.onrender.com/invitacion/" +
+    encodeURIComponent(groupId) + "/" +
+    encodeURIComponent(eventId) +
+    (codigo ? "?codigo=" + encodeURIComponent(codigo) : "");
+
+  const play = "https://play.google.com/store/apps/details?id=com.viarank.app";
+
+  const intent = "intent://" + destino +
+    "#Intent;scheme=https;package=com.viarank.app;end";
+
+  const enlaceSeguro = intent.replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
 
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
@@ -100,62 +118,71 @@ app.get("/invitacion/:groupId/:eventId", (req, res) => {
   return res.send(`<!doctype html>
 <html lang="es">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Invitaci├│n deportiva - ViaRank</title>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      min-height: 100vh;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      padding: 24px;
-      font-family: Arial, sans-serif;
-      color: #ffffff;
-      background: linear-gradient(160deg, #071629, #123a63);
-    }
-    main {
-      width: 100%;
-      max-width: 420px;
-      padding: 36px 24px;
-      text-align: center;
-      border-radius: 20px;
-      background: rgba(255,255,255,.07);
-      border: 1px solid rgba(95,190,255,.25);
-    }
-    h1 { color: #ff942f; font-size: 38px; margin: 0 0 20px; }
-    p { font-size: 17px; line-height: 1.6; }
-    a {
-      display: block;
-      margin-top: 28px;
-      padding: 17px;
-      border-radius: 12px;
-      background: #1685d7;
-      color: white;
-      font-size: 17px;
-      font-weight: bold;
-      text-decoration: none;
-    }
-    small {
-      display: block;
-      margin-top: 20px;
-      color: #c4d8e8;
-      line-height: 1.5;
-    }
-  </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Invitaci&oacute;n deportiva - ViaRank</title>
+<style>
+* {box-sizing:border-box}
+body {
+  margin:0;min-height:100vh;display:flex;
+  align-items:center;justify-content:center;
+  padding:20px;font-family:Arial,sans-serif;
+  color:white;
+  background:linear-gradient(160deg,#071629,#123a63);
+}
+main {
+  width:100%;max-width:420px;padding:26px 20px;
+  text-align:center;border-radius:20px;
+  background:#0b2944;border:1px solid #2584c5;
+}
+h1 {color:#80eaff;font-size:38px;margin:0 0 20px}
+p {line-height:1.5}
+a {
+  display:block;margin:14px 0;padding:13px 10px;
+  border-radius:10px;color:white;
+  text-decoration:none;font-weight:bold;
+}
+.abrir {
+  background:linear-gradient(#29bf70,#08753b);
+  border:1px solid #70ffad;
+}
+.instalar {
+  background:linear-gradient(#249de9,#0753a0);
+  border:1px solid #79ddff;
+}
+small {
+  display:block;color:#c4d8e8;line-height:1.6;
+  margin-top:20px;
+}
+</style>
 </head>
 <body>
-  <main>
-    <h1>ViaRank</h1>
-    <p>┬íRecibiste una invitaci├│n para participar en un evento deportivo!</p>
-    <p>Instal├í ViaRank para ingresar a tu grupo y consultar el evento.</p>
-    <a href="https://play.google.com/store/apps/details?id=com.viarank.app">
-      Instalar ViaRank desde Google Play
-    </a>
-    <small>Si ya ten├®s ViaRank instalado, abr├¡ nuevamente la invitaci├│n desde WhatsApp.</small>
-  </main>
+<main>
+<h1>ViaRank</h1>
+<h2>Invitaci&oacute;n deportiva</h2>
+<p>Consult&aacute; el evento y sumate a la salida.</p>
+
+<a class="abrir" href="${enlaceSeguro}">
+Abrir evento en ViaRank
+</a>
+
+<small>
+Si Facebook o Instagram no permiten abrir la aplicaci&oacute;n,
+toc&aacute; los tres puntos del navegador y eleg&iacute;
+Abrir en navegador externo.
+</small>
+
+<p>&iquest;Todav&iacute;a no ten&eacute;s ViaRank?</p>
+
+<a class="instalar" href="${play}">
+Instalar desde Google Play
+</a>
+
+<small>
+Despu&eacute;s de instalarla, volv&eacute; a tocar
+la invitaci&oacute;n original.
+</small>
+</main>
 </body>
 </html>`);
 });
@@ -6797,6 +6824,12 @@ app.post(
       }
       const cleanDetails = details && typeof details === "object" ? {
         routeDescription: typeof details.routeDescription === "string" ? details.routeDescription.slice(0, 3000) : "",
+        returnDate: typeof details.returnDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(details.returnDate) &&
+          Number.isFinite(Date.parse(details.returnDate + "T00:00:00Z")) &&
+          new Date(details.returnDate + "T00:00:00Z").toISOString().slice(0,10) === details.returnDate
+          ? details.returnDate : "",
+        foodNotes: typeof details.foodNotes === "string" ? details.foodNotes.trim().slice(0,3000) : "",
         distance: typeof details.distance === "number" && Number.isFinite(details.distance) && details.distance >= 0 ? details.distance : null,
         elevation: typeof details.elevation === "number" && Number.isFinite(details.elevation) && details.elevation >= 0 ? details.elevation : null,
         surface: ["", "Asfalto", "Tierra", "Mixto"].includes(details.surface) ? details.surface : "",
@@ -6999,6 +7032,12 @@ app.patch("/api/groups/:groupId/events/:eventId", async (req, res) => {
       // Conservar las inscripciones: solo se actualizan los campos del evento.
       data.details = details === null ? Prisma.DbNull : {
         routeDescription: typeof details.routeDescription === "string" ? details.routeDescription.slice(0, 3000) : "",
+        returnDate: typeof details.returnDate === "string" &&
+          /^\d{4}-\d{2}-\d{2}$/.test(details.returnDate) &&
+          Number.isFinite(Date.parse(details.returnDate + "T00:00:00Z")) &&
+          new Date(details.returnDate + "T00:00:00Z").toISOString().slice(0,10) === details.returnDate
+          ? details.returnDate : "",
+        foodNotes: typeof details.foodNotes === "string" ? details.foodNotes.trim().slice(0,3000) : "",
         distance: typeof details.distance === "number" && Number.isFinite(details.distance) && details.distance >= 0 ? details.distance : null,
         elevation: typeof details.elevation === "number" && Number.isFinite(details.elevation) && details.elevation >= 0 ? details.elevation : null,
         surface: ["", "Asfalto", "Tierra", "Mixto"].includes(details.surface) ? details.surface : "",
