@@ -4108,94 +4108,28 @@ const resolvedVarPairs =
     ? await prisma.groupActivityVarResolution.findMany({
         where: {
           groupId,
-          OR: [
-            {
-              firstActivityId: {
-                in: activities.map((activity) => activity.id),
-              },
-            },
-            {
-              secondActivityId: {
-                in: activities.map((activity) => activity.id),
-              },
-            },
-          ],
+          
         },
         select: {
           firstActivityId: true,
           secondActivityId: true,
+          firstAdminActivityId: true,
+          secondAdminActivityId: true,
         },
       })
     : [];
 
 const resolvedPairKeys = new Set(
   resolvedVarPairs.map((resolution) =>
-    [resolution.firstActivityId, resolution.secondActivityId]
+    [resolution.firstActivityId ?? resolution.firstAdminActivityId, resolution.secondActivityId ?? resolution.secondAdminActivityId]
       .sort()
       .join(":")
   )
 );
 
-for (let i = 0; i < activities.length; i++) {
-  const a = activities[i];
-
-  const aStart = new Date(a.startDate);
-  const aEnd = new Date(
-    aStart.getTime() +
-      a.movingTime * 1000
-  );
-
-  for (let j = i + 1; j < activities.length; j++) {
-    const b = activities[j];
-
-    const bStart = new Date(b.startDate);
-    const bEnd = new Date(
-      bStart.getTime() +
-        b.movingTime * 1000
-    );
-
-    const overlaps =
-      aStart < bEnd &&
-      bStart < aEnd;
-
-    if (overlaps) {
-      overlappingActivityIds.add(a.id);
-      overlappingActivityIds.add(b.id);
-
-      if (!overlapPartnersByActivityId.has(a.id)) {
-        overlapPartnersByActivityId.set(a.id, new Set<string>());
-      }
-
-      if (!overlapPartnersByActivityId.has(b.id)) {
-        overlapPartnersByActivityId.set(b.id, new Set<string>());
-      }
-
-      overlapPartnersByActivityId.get(a.id)!.add(b.id);
-      overlapPartnersByActivityId.get(b.id)!.add(a.id);
-
-      const pairKey =
-        [a.id, b.id].sort().join(":");
-
-      if (!resolvedPairKeys.has(pairKey)) {
-        pendingVarActivityIds.add(a.id);
-        pendingVarActivityIds.add(b.id);
-
-        if (!pendingOverlapPartnersByActivityId.has(a.id)) {
-          pendingOverlapPartnersByActivityId.set(a.id, new Set<string>());
-        }
-
-        if (!pendingOverlapPartnersByActivityId.has(b.id)) {
-          pendingOverlapPartnersByActivityId.set(b.id, new Set<string>());
-        }
-
-        pendingOverlapPartnersByActivityId.get(a.id)!.add(b.id);
-        pendingOverlapPartnersByActivityId.get(b.id)!.add(a.id);
-      }
-    }
-  }
-}
-      // VIARANK_ADMIN_KM_HISTORY_V1
-      // Actividades ADMIN visibles solo dentro del grupo autorizado.
+// VIARANK_ADMIN_HISTORY_V2
+      // Actividades exclusivas del grupo, independientes del VAR.
+      const withdrawnAdminIdsForHistory = new Set<string>();
       const adminHistory: Array<{
         id: string;
         externalId: string;
@@ -4216,7 +4150,11 @@ for (let i = 0; i < activities.length; i++) {
         pendingOverlapActivityIds: string[];
         hasPendingVar: boolean;
         isPenalized: boolean;
-        penalty: null;
+        penalty: {
+          reason: string;
+          rankingDistanceKm: number;
+          appliedAt: Date;
+        } | null;
       }> = [];
 
       if (groupId) {
@@ -4254,6 +4192,7 @@ for (let i = 0; i < activities.length; i++) {
             });
 
             for (const record of records) {
+              if (record.withdrawnAt) withdrawnAdminIdsForHistory.add(record.id);
               const movingTime = Math.max(
                 0,
                 (record.endDate.getTime() -
@@ -4284,14 +4223,104 @@ for (let i = 0; i < activities.length; i++) {
                 overlappingActivityIds: [],
                 pendingOverlapActivityIds: [],
                 hasPendingVar: false,
-                isPenalized: false,
-                penalty: null,
+                isPenalized: record.withdrawnAt !== null,
+                penalty: record.withdrawnAt
+                  ? {
+                      reason: "Actividades superpuestas",
+                      rankingDistanceKm: 0.01,
+                      appliedAt: record.withdrawnAt
+                    }
+                  : null,
               });
             }
           }
         }
       }
-      return res.json({
+            // VIARANK_ADMIN_VAR_HISTORY_V1
+      const varHistoryActivities = [
+        ...activities,
+        ...adminHistory
+      ];
+
+for (let i = 0; i < varHistoryActivities.length; i++) {
+  const a = varHistoryActivities[i];
+
+  const aStart = new Date(a.startDate);
+  const aEnd = new Date(
+    aStart.getTime() +
+      a.movingTime * 1000
+  );
+
+  for (let j = i + 1; j < varHistoryActivities.length; j++) {
+    const b = varHistoryActivities[j];
+
+    const bStart = new Date(b.startDate);
+    const bEnd = new Date(
+      bStart.getTime() +
+        b.movingTime * 1000
+    );
+
+    const overlaps =
+      aStart < bEnd &&
+      bStart < aEnd;
+
+    if (overlaps) {
+      overlappingActivityIds.add(a.id);
+      overlappingActivityIds.add(b.id);
+
+      if (!overlapPartnersByActivityId.has(a.id)) {
+        overlapPartnersByActivityId.set(a.id, new Set<string>());
+      }
+
+      if (!overlapPartnersByActivityId.has(b.id)) {
+        overlapPartnersByActivityId.set(b.id, new Set<string>());
+      }
+
+      overlapPartnersByActivityId.get(a.id)!.add(b.id);
+      overlapPartnersByActivityId.get(b.id)!.add(a.id);
+
+      const pairKey =
+        [a.id, b.id].sort().join(":");
+
+      if (!resolvedPairKeys.has(pairKey) &&
+          !withdrawnAdminIdsForHistory.has(a.id) &&
+          !withdrawnAdminIdsForHistory.has(b.id)) {
+        pendingVarActivityIds.add(a.id);
+        pendingVarActivityIds.add(b.id);
+
+        if (!pendingOverlapPartnersByActivityId.has(a.id)) {
+          pendingOverlapPartnersByActivityId.set(a.id, new Set<string>());
+        }
+
+        if (!pendingOverlapPartnersByActivityId.has(b.id)) {
+          pendingOverlapPartnersByActivityId.set(b.id, new Set<string>());
+        }
+
+        pendingOverlapPartnersByActivityId.get(a.id)!.add(b.id);
+        pendingOverlapPartnersByActivityId.get(b.id)!.add(a.id);
+      }
+    }
+  }
+}
+      
+      for (const activity of adminHistory) {
+        activity.hasOverlap =
+          overlappingActivityIds.has(activity.id);
+
+        activity.overlappingActivityIds =
+          Array.from(
+            overlapPartnersByActivityId.get(activity.id) ?? []
+          );
+
+        activity.pendingOverlapActivityIds =
+          Array.from(
+            pendingOverlapPartnersByActivityId.get(activity.id) ?? []
+          );
+
+        activity.hasPendingVar =
+          pendingVarActivityIds.has(activity.id);
+      }
+return res.json({
         success: true,
         count: activities.length + adminHistory.length,
         activities: activities.map(
@@ -5312,6 +5341,8 @@ const memberIds =
           select: {
             firstActivityId: true,
             secondActivityId: true,
+          firstAdminActivityId: true,
+          secondAdminActivityId: true,
           },
         });
 
@@ -5476,27 +5507,93 @@ const memberIds =
               : {}),
           },
           select: {
+            id: true,
             userId: true,
             distance: true,
             startDate: true,
             endDate: true,
+            withdrawnAt: true,
           },
         });
 
       for (const adminActivity of adminActivities) {
+        
         const athlete = rankingMap.get(adminActivity.userId);
 
         if (!athlete) continue;
 
         athlete.activities += 1;
-        athlete.distance += adminActivity.distance;
+        athlete.distance += adminActivity.withdrawnAt ? 10 : adminActivity.distance;
         athlete.movingTime += Math.max(
           0,
           (adminActivity.endDate.getTime() -
             adminActivity.startDate.getTime()) / 1000
         );
       }
-      const ranking =
+      
+      // VIARANK_ADMIN_VAR_RANKING_V1
+      const varRankingActivities = [
+        ...activities,
+        ...adminActivities.map((activity) => ({
+          ...activity,
+          movingTime: Math.max(
+            0,
+            (activity.endDate.getTime() -
+              activity.startDate.getTime()) / 1000
+          )
+        }))
+      ];
+
+      const adminVarIds = new Set(
+        adminActivities.map((activity) => activity.id)
+      );
+
+      const varActivitiesByUser =
+        new Map<string, typeof varRankingActivities>();
+
+      for (const activity of varRankingActivities) {
+        const list =
+          varActivitiesByUser.get(activity.userId) ?? [];
+
+        list.push(activity);
+        varActivitiesByUser.set(activity.userId, list);
+      }
+
+      for (const list of varActivitiesByUser.values()) {
+        for (let i = 0; i < list.length; i++) {
+          for (let j = i + 1; j < list.length; j++) {
+            const a = list[i];
+            const b = list[j];
+
+            if (!adminVarIds.has(a.id) &&
+                !adminVarIds.has(b.id)) continue;
+
+            const aStart = a.startDate.getTime();
+            const bStart = b.startDate.getTime();
+
+            const aEnd = aStart + a.movingTime * 1000;
+            const bEnd = bStart + b.movingTime * 1000;
+
+            if (aStart < bEnd && bStart < aEnd) {
+              overlappingActivityIds.add(a.id);
+              overlappingActivityIds.add(b.id);
+
+              const pairKey =
+                [a.id, b.id].sort().join(":");
+
+              if (!resolvedGroupVarPairKeys.has(pairKey) &&
+                  !adminActivities.some(
+                    item => item.withdrawnAt &&
+                    (item.id === a.id || item.id === b.id)
+                  )) {
+                pendingGroupVarActivityIds.add(a.id);
+                pendingGroupVarActivityIds.add(b.id);
+              }
+            }
+          }
+        }
+      }
+const ranking =
         Array.from(
           rankingMap.values()
         )
@@ -5530,7 +5627,7 @@ const memberIds =
                     3600
                   ).toFixed(2)
                 ),
-hasOverlap: activities.some(
+hasOverlap: varRankingActivities.some(
   (activity) =>
     activity.userId === athlete.userId &&
     overlappingActivityIds.has(activity.id)
@@ -5540,7 +5637,7 @@ hasSpeedReview: activities.some(
     activity.userId === athlete.userId &&
     speedReviewActivityIds.has(activity.id)
 ),
-hasPendingVar: activities.some(
+hasPendingVar: varRankingActivities.some(
   (activity) =>
     activity.userId === athlete.userId &&
     (pendingGroupVarActivityIds.has(activity.id) || speedReviewActivityIds.has(activity.id))
@@ -6127,6 +6224,192 @@ app.post(
         });
       }
 
+            // VIARANK_ADMIN_VAR_RESOLUTION_V1
+      const adminPairIds = [firstActivityId, secondActivityId];
+
+      const adminPair = await prisma.groupExternalActivity.findMany({
+        where: {
+          groupId,
+          id: { in: adminPairIds }
+        }
+      });
+
+      if (adminPair.length > 0) {
+        const result = await prisma.$transaction(async (tx) => {
+          const reject = (error: string) => ({
+            success: false as const, error
+          });
+
+          const admins = await tx.groupExternalActivity.findMany({
+            where: {
+              groupId,
+              id: { in: adminPairIds }
+            }
+          });
+
+          const normals = await tx.activity.findMany({
+            where: {
+              id: { in: adminPairIds },
+              type: group.sport,
+            }
+          });
+
+          const pair = [
+            ...admins.map(a => ({
+              id: a.id,
+              userId: a.userId,
+              start: a.startDate.getTime(),
+              end: a.endDate.getTime(),
+              distance: a.distance,
+              admin: true,
+              withdrawn: a.withdrawnAt !== null
+            })),
+            ...normals.map(a => ({
+              id: a.id,
+              userId: a.userId,
+              start: a.startDate.getTime(),
+              end: a.startDate.getTime() + a.movingTime * 1000,
+              distance: a.distance,
+              admin: false,
+              withdrawn: false
+            }))
+          ];
+
+          if (
+            pair.length !== 2 ||
+            new Set(pair.map(a => a.id)).size !== 2 ||
+            pair[0].userId !== pair[1].userId
+          ) {
+            return reject("Pareja VAR invalida.");
+          }
+
+          if (!group.members.some(
+            m => m.userId === pair[0].userId
+          )) {
+            return reject("El atleta no pertenece al grupo.");
+          }
+
+          if (pair.some(a => a.withdrawn)) {
+            return reject("Una actividad ADMIN ya fue retirada.");
+          }
+
+          if (
+            pair.some(a => a.end <= a.start) ||
+            !(pair[0].start < pair[1].end &&
+              pair[1].start < pair[0].end)
+          ) {
+            return reject("Las actividades no se superponen.");
+          }
+
+          const pairKey = adminPairIds.join(":");
+
+          const previous = await tx.groupActivityVarResolution.findFirst({
+            where: { groupId, pairKey }
+          });
+
+          if (previous) {
+            return reject("Este caso VAR ya fue resuelto.");
+          }
+
+          const selected = pair.filter(
+            a => uniqueActivityIds.includes(a.id)
+          );
+
+          const existingPenalty = await tx.groupActivityPenalty.findFirst({
+            where: {
+              groupId,
+              revertedAt: null,
+              activityId: {
+                in: selected.filter(a => !a.admin).map(a => a.id)
+              }
+            }
+          });
+
+          if (existingPenalty) {
+            return reject("Una actividad seleccionada ya tiene penalizacion.");
+          }
+
+          const appliedAt = new Date();
+
+          for (const a of selected) {
+            if (a.admin) {
+              const updated = await tx.groupExternalActivity.updateMany({
+                where: {
+                  id: a.id,
+                  groupId,
+                  withdrawnAt: null
+                },
+                data: {
+                  withdrawnAt: appliedAt,
+                  withdrawnById: requesterId,
+                  withdrawalReason: "Actividades superpuestas"
+                }
+              });
+
+              if (updated.count !== 1) {
+                throw new Error("No se pudo retirar la actividad ADMIN.");
+              }
+            } else {
+              await tx.groupActivityPenalty.upsert({
+                where: {
+                  groupId_activityId: {
+                    groupId,
+                    activityId: a.id
+                  }
+                },
+                create: {
+                  groupId,
+                  activityId: a.id,
+                  appliedBy: requesterId,
+                  reason: "Actividades superpuestas",
+                  originalDistanceMeters: a.distance,
+                  rankingDistanceMeters: 10,
+                  appliedAt
+                },
+                update: {
+                  appliedBy: requesterId,
+                  reason: "Actividades superpuestas",
+                  originalDistanceMeters: a.distance,
+                  rankingDistanceMeters: 10,
+                  appliedAt,
+                  revertedAt: null
+                }
+              });
+            }
+          }
+
+          const first = pair.find(a => a.id === firstActivityId)!;
+          const second = pair.find(a => a.id === secondActivityId)!;
+
+          await tx.groupActivityVarResolution.create({
+            data: {
+              groupId,
+              pairKey,
+              firstActivityId: first.admin ? null : first.id,
+              secondActivityId: second.admin ? null : second.id,
+              firstAdminActivityId: first.admin ? first.id : null,
+              secondAdminActivityId: second.admin ? second.id : null,
+              resolvedBy: requesterId,
+              resolvedAt: appliedAt
+            }
+          });
+
+          return {
+            success: true as const,
+            message: "Caso VAR resuelto",
+            appliedAt,
+            activityIds: selected.map(a => a.id)
+          };
+
+        }, { isolationLevel: "Serializable" });
+
+        if (!result.success) {
+          return res.status(409).json(result);
+        }
+
+        return res.json(result);
+      }
+
       const activities =
         await prisma.activity.findMany({
           where: {
@@ -6423,6 +6706,7 @@ app.post(
 
           await tx.groupActivityVarResolution.create({
             data: {
+              pairKey: [firstActivityId, secondActivityId].sort().join(":"),
               groupId,
               firstActivityId,
               secondActivityId,

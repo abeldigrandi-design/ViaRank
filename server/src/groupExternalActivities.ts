@@ -183,7 +183,20 @@ export function registerGroupExternalActivities(
           });
         }
 
-        const created = await prisma.groupExternalActivity.create({
+        const created = await prisma.$transaction(async (tx) => {
+          const duplicate = await tx.groupExternalActivity.findFirst({
+            where: {
+              groupId,
+              userId,
+              startDate,
+              endDate,
+              distance: distanceKm * 1000
+            }
+          });
+
+          if (duplicate) return null;
+
+          return tx.groupExternalActivity.create({
           data: {
             groupId,
             userId,
@@ -196,6 +209,14 @@ export function registerGroupExternalActivities(
               : null
           }
         });
+
+        }, { isolationLevel: "Serializable" });
+
+        if (!created) {
+          return res.status(409).json({
+            error: "Estos kilometros ADMIN ya fueron registrados."
+          });
+        }
 
         return res.status(201).json({
           success: true,

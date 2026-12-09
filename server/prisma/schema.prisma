@@ -265,13 +265,13 @@ model GroupActivityVarResolution {
   id String @id @default(cuid())
 
   groupId          String
-  firstActivityId  String
-  secondActivityId String
+  firstActivityId  String?
+  secondActivityId String?
   resolvedBy       String
 
   group          SportGroup @relation(fields: [groupId], references: [id], onDelete: Cascade)
-  firstActivity  Activity   @relation("VarFirstActivity", fields: [firstActivityId], references: [id], onDelete: Cascade)
-  secondActivity Activity   @relation("VarSecondActivity", fields: [secondActivityId], references: [id], onDelete: Cascade)
+  firstActivity  Activity?   @relation("VarFirstActivity", fields: [firstActivityId], references: [id], onDelete: Cascade)
+  secondActivity Activity?   @relation("VarSecondActivity", fields: [secondActivityId], references: [id], onDelete: Cascade)
   reviewer       User       @relation("VarResolvedBy", fields: [resolvedBy], references: [id])
 
   resolvedAt DateTime @default(now())
@@ -281,6 +281,19 @@ model GroupActivityVarResolution {
   @@index([firstActivityId])
   @@index([secondActivityId])
   @@index([resolvedBy])
+
+  firstAdminActivityId  String?
+  secondAdminActivityId String?
+
+  firstAdminActivity GroupExternalActivity? @relation("VarFirstAdminActivity", fields: [firstAdminActivityId], references: [id], onDelete: Restrict)
+  secondAdminActivity GroupExternalActivity? @relation("VarSecondAdminActivity", fields: [secondAdminActivityId], references: [id], onDelete: Restrict)
+
+  @@index([groupId, firstAdminActivityId])
+  @@index([groupId, secondAdminActivityId])
+
+  pairKey String?
+
+  @@unique([groupId, pairKey])
 }
 
 model GroupActivityReview {
@@ -1080,6 +1093,13 @@ model GroupExternalActivity {
   @@index([groupId, userId])
   @@index([groupId, startDate])
   @@unique([groupId, userId, startDate, endDate, distance], map: "GroupExternalActivity_no_duplicates_idx")
+
+  withdrawnAt DateTime?
+  withdrawnById String?
+  withdrawalReason String?
+
+  varResolutionsAsFirst GroupActivityVarResolution[] @relation("VarFirstAdminActivity")
+  varResolutionsAsSecond GroupActivityVarResolution[] @relation("VarSecondAdminActivity")
 }
 
 
