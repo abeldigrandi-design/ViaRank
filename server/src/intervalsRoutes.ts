@@ -1,0 +1,312 @@
+import { encryptIntervalsToken, decryptIntervalsToken } from "./intervalsCrypto.js";
+import type { Express, Request } from "express";
+import type { PrismaClient } from "@prisma/client";
+import { randomBytes, createHash, timingSafeEqual } from "node:crypto";
+
+const REDIRECT_URI =
+  "https://viarank.onrender.com/api/intervals/callback";
+
+const pending = new Map<string, {
+  userId: string;
+  verifier: string;
+  expiresAt: number;
+}>();
+
+export function registerIntervalsRoutes(
+  app: Express,
+  prisma: PrismaClient,
+  getAuthenticatedUserId: (req: Request) => string | null
+) {
+  app.get("/api/intervals/status", async (req, res) => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      if (!userId) {
+        return res.sendStatus(401);
+      }
+
+      const connection = await prisma.intervalsConnection.findUnique({
+        where: { userId },
+        select: { athleteId: true, connectedAt: true }
+      });
+
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({
+        connected: Boolean(connection),
+        connection
+      });
+    } catch {
+      return res.sendStatus(500);
+    }
+  });
+
+  app.post("/api/intervals/authorize", async (req, res) => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+      if (!userId) {
+        return res.sendStatus(401);
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { isActive: true }
+      });
+
+      if (!user?.isActive) {
+        return res.sendStatus(403);
+      }
+
+      const clientId = process.env.INTERVALS_CLIENT_ID;
+
+      if (!clientId || !process.env.INTERVALS_CLIENT_SECRET) {
+        return res.sendStatus(503);
+      }
+
+      const now = Date.now();
+
+      for (const [key, value] of pending) {
+        if (value.expiresAt <= now || value.userId === userId) {
+          pending.delete(key);
+        }
+      }
+
+      if (pending.size >= 5000) {
+        return res.sendStatus(429);
+      }
+
+      const state = randomBytes(32).toString("base64url");
+      const verifier = randomBytes(32).toString("base64url");
+      const challenge = createHash("sha256")
+        .update(verifier)
+        .digest("base64url");
+
+      pending.set(state, {
+        userId,
+        verifier,
+        expiresAt: now + 600000
+      });
+
+      const url = new URL("https://intervals.icu/oauth/authorize");
+
+      url.search = new URLSearchParams({
+        client_id: clientId,
+        redirect_uri: REDIRECT_URI,
+        scope: "ACTIVITY:READ",
+        state,
+        code_challenge: challenge,
+        code_challenge_method: "S256"
+      }).toString();
+
+      res.setHeader("Cache-Control", "no-store");
+      return res.json({ url: url.toString() });
+    } catch {
+      return res.sendStatus(500);
+    }
+  });
+
+  app.get("/api/intervals/callback", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+    res.setHeader("Referrer-Policy", "no-referrer");
+
+    try {
+      const { code, state } = req.query;
+
+      if (typeof state !== "string") {
+        return res.status(400).send("Autorizacion no valida o cancelada.");
+      }
+
+      const authorization = pending.get(state);
+      pending.delete(state);
+
+      if (!authorization || authorization.expiresAt <= Date.now()) {
+        return res.status(400).send("Autorizacion vencida. Volve a ViaRank.");
+      }
+
+      if (typeof code !== "string" || !code) {
+        return res.status(400).send("Autorizacion cancelada.");
+      }
+
+      const user = await prisma.user.findUnique({
+        where: { id: authorization.userId },
+        select: { isActive: true }
+      });
+
+      if (!user?.isActive) {
+        return res.sendStatus(403);
+      }
+
+      const clientId = process.env.INTERVALS_CLIENT_ID;
+      const clientSecret = process.env.INTERVALS_CLIENT_SECRET;
+
+      if (!clientId || !clientSecret) {
+        return res.sendStatus(503);
+      }
+
+      const response = await fetch(
+        "https://intervals.icu/api/oauth/token",
+        {
+          method: "POST",
+          redirect: "error",
+          headers: {
+            "Content-Type": "application/x-www-form-urlencoded"
+          },
+          body: new URLSearchParams({
+            client_id: clientId,
+            client_secret: clientSecret,
+            code,
+            code_verifier: authorization.verifier
+          }),
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        return res.status(502).send("No se pudo completar la autorizacion.");
+      }
+
+      const data = await response.json() as {
+        access_token?: string;
+        scope?: string;
+        athlete?: { id?: string };
+      };
+
+      const athleteId = data.athlete?.id;
+
+      if (
+        typeof athleteId !== "string" ||
+        !athleteId ||
+        typeof data.access_token !== "string" ||
+        !data.access_token ||
+        typeof data.scope !== "string" ||
+        !data.scope.split(",").map(s => s.trim()).includes("ACTIVITY:READ")
+      ) {
+        return res.status(400).send("Permisos insuficientes.");
+      }
+
+      const existing = await prisma.intervalsConnection.findUnique({
+        where: { athleteId }
+      });
+
+      if (existing && existing.userId !== authorization.userId) {
+        return res.status(409).send("Esta cuenta ya esta vinculada.");
+      }
+
+      const current = await prisma.intervalsConnection.findUnique({
+        where: { userId: authorization.userId }
+      });
+
+      if (current && current.athleteId !== athleteId) {
+        return res.status(409).send("Desconecta primero la cuenta anterior.");
+      }
+
+      const accessToken = encryptIntervalsToken(data.access_token);
+
+      await prisma.intervalsConnection.upsert({
+        where: { userId: authorization.userId },
+        create: {
+          userId: authorization.userId,
+          athleteId,
+          accessToken,
+          scope: data.scope
+        },
+        update: {
+          accessToken,
+          scope: data.scope
+        }
+      });
+
+      return res.send("Intervals.icu conectado. Ya podes volver a ViaRank.");
+    } catch {
+      return res.status(500).send("No se pudo completar la conexion.");
+    }
+  });
+
+
+  app.post("/api/intervals/disconnect", async (req, res) => {
+    try {
+      const userId = getAuthenticatedUserId(req);
+
+      if (!userId) {
+        return res.sendStatus(401);
+      }
+
+      for (const [key, value] of pending) {
+        if (value.userId === userId) {
+          pending.delete(key);
+        }
+      }
+
+      const connection = await prisma.intervalsConnection.findUnique({
+        where: { userId }
+      });
+
+      if (!connection) {
+        return res.json({ connected: false });
+      }
+
+      const token = decryptIntervalsToken(connection.accessToken);
+
+      const response = await fetch(
+        "https://intervals.icu/api/v1/disconnect-app",
+        {
+          method: "DELETE",
+          redirect: "error",
+          headers: {
+            Authorization: `Bearer ${token}`
+          },
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        return res.status(502).json({
+          error: "No se pudo revocar la autorizacion"
+        });
+      }
+
+      await prisma.intervalsConnection.deleteMany({
+        where: {
+          userId,
+          accessToken: connection.accessToken
+        }
+      });
+
+      return res.json({ connected: false });
+    } catch {
+      return res.sendStatus(500);
+    }
+  });
+
+
+  app.post("/api/intervals/webhook", async (req, res) => {
+    const expected = process.env.INTERVALS_WEBHOOK_SECRET;
+    const received = req.body?.secret;
+
+    if (!expected || typeof received !== "string") {
+      return res.sendStatus(403);
+    }
+
+    const a = createHash("sha256").update(expected).digest();
+    const b = createHash("sha256").update(received).digest();
+
+    if (!timingSafeEqual(a, b)) {
+      return res.sendStatus(403);
+    }
+
+    if (!Array.isArray(req.body?.events)) {
+      return res.sendStatus(400);
+    }
+
+    for (const event of req.body.events) {
+      if (!event || typeof event !== "object") continue;
+
+      console.log("INTERVALS TEST", {
+        type: event.type,
+        source: event.activity?.source,
+        fields: Object.keys(event.activity ?? {})
+      });
+    }
+
+    return res.sendStatus(200);
+  });
+
+}

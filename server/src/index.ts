@@ -1,3 +1,4 @@
+import { registerIntervalsRoutes } from "./intervalsRoutes.js";
 import { ensureAgendaDeportivaTable } from "./agendaDeportivaMigration.js";
 import { createAgendaDeportivaRoutes } from "./agendaDeportivaRoutes.js";
 import { registerGroupExternalActivities } from "./groupExternalActivities.js";
@@ -16547,6 +16548,7 @@ setInterval(() => {
 
 // Registro de kilometros externos ADMIN
 registerGroupExternalActivities(app, prisma, getAuthenticatedUserId);
+registerIntervalsRoutes(app, prisma, getAuthenticatedUserId);
 app.listen(
   PORT,
   () => {
