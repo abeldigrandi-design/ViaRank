@@ -296,14 +296,82 @@ export function registerIntervalsRoutes(
       return res.sendStatus(400);
     }
 
-    for (const event of req.body.events) {
-      if (!event || typeof event !== "object") continue;
+    try {
+      for (const event of req.body.events) {
+        if (!event || typeof event !== "object") continue;
+        if (event.type !== "ACTIVITY_UPLOADED") continue;
 
-      console.log("INTERVALS TEST", {
-        type: event.type,
-        source: event.activity?.source,
-        fields: Object.keys(event.activity ?? {})
-      });
+        const activity = event.activity;
+        if (!activity) continue;
+        if (activity.source !== "OAUTH_CLIENT") continue;
+        if (activity.oauth_client_id !== 355) continue;
+        if (activity.type !== "Ride") continue;
+
+        const athleteId = String(event.athlete_id ?? "");
+        if (!athleteId) continue;
+        if (String(activity.icu_athlete_id ?? "") !== athleteId) continue;
+
+        const connection = await prisma.intervalsConnection.findUnique({
+          where: { athleteId },
+          include: { user: { select: { isActive: true } } }
+        });
+
+        if (!connection?.user.isActive) continue;
+
+        if (typeof activity.id !== "string" || !activity.id) continue;
+        if (typeof activity.start_date !== "string") continue;
+
+        const startDate = new Date(activity.start_date);
+        const distance = activity.distance;
+        const movingTime = activity.moving_time;
+
+        if (!Number.isFinite(startDate.getTime())) continue;
+        if (startDate < connection.connectedAt) continue;
+        if (startDate.getTime() > Date.now()) continue;
+
+        if (!Number.isFinite(distance) || distance <= 0) continue;
+        if (!Number.isInteger(movingTime) || movingTime <= 0) continue;
+
+        const externalId = JSON.stringify([
+          connection.userId,
+          "INTERVALS",
+          activity.id
+        ]);
+
+        if (process.env.INTERVALS_IMPORT_ENABLED !== "true") {
+          console.log("IGPSPORT: actividad validada, importacion desactivada");
+          continue;
+        }
+
+        await prisma.activity.upsert({
+          where: {
+            source_externalId: {
+              source: "IGPSPORT",
+              externalId
+            }
+          },
+          update: {},
+          create: {
+            source: "IGPSPORT",
+            externalId,
+            userId: connection.userId,
+            type: "RIDE",
+            name: "Ciclismo iGPSPORT",
+            distance,
+            movingTime,
+            elevationGain: Number.isFinite(activity.total_elevation_gain)
+              ? activity.total_elevation_gain : 0,
+            averageSpeed: distance / movingTime,
+            calories: null,
+            startDate
+          }
+        });
+
+        console.log("IGPSPORT: actividad procesada");
+      }
+    } catch {
+      console.error("Error importando actividad de Intervals");
+      return res.sendStatus(500);
     }
 
     return res.sendStatus(200);
