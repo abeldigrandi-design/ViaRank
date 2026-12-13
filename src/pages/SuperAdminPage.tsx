@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import AgendaDeportivaAdmin from "./AgendaDeportivaAdmin";
 
 const API_URL = import.meta.env.VITE_API_URL;
 
@@ -127,6 +128,7 @@ export default function SuperAdminPage({
   onRemoveGroupMember,
 }: Props) {
   const isSuperAdmin = user?.role === "SUPER_ADMIN";
+  const [agendaAbierta, setAgendaAbierta] = useState(false);
   const [selectedUsers, setSelectedUsers] = useState<string[]>([]);
   const [updatingUsers, setUpdatingUsers] = useState(false);
 
@@ -1063,30 +1065,7 @@ export default function SuperAdminPage({
                   )}
                 </div>
               )}
-              {selectedGroupMembers.length > 0 &&
-                (isSuperAdmin || selectedGroup.administrator.id === user?.id) && (
-                  <div style={{ marginBottom: "10px" }}>
-                    <button
-                      type="button"
-                      disabled={removingGroupMembers}
-                      onClick={() => void removeSelectedGroupMembers()}
-                      style={{
-                        border: "1px solid #ef4444",
-                        borderRadius: "7px",
-                        background: "#7f1d1d",
-                        color: "#ffffff",
-                        padding: "8px 12px",
-                        fontSize: "12px",
-                        fontWeight: 800,
-                        cursor: removingGroupMembers ? "wait" : "pointer",
-                      }}
-                    >
-                      {removingGroupMembers
-                        ? "Quitando integrantes..."
-                        : "Eliminar del grupo"}
-                    </button>
-                  </div>
-                )}
+
 {selectedGroupMembers.length > 0 &&
                 selectedGroup?.administrator.id === user?.id && (
                   <div
@@ -1618,6 +1597,31 @@ export default function SuperAdminPage({
                     })}
                 </div>
               )}
+                {/* VIARANK_BOTON_EXPULSION_DEBAJO_LISTA_V1 */}
+                {selectedGroupMembers.length > 0 &&
+                (isSuperAdmin || selectedGroup.administrator.id === user?.id) && (
+                  <div style={{ marginBottom: "10px" }}>
+                    <button
+                      type="button"
+                      disabled={removingGroupMembers}
+                      onClick={() => void removeSelectedGroupMembers()}
+                      style={{
+                        border: "1px solid #ef4444",
+                        borderRadius: "7px",
+                        background: "#7f1d1d",
+                        color: "#ffffff",
+                        padding: "8px 12px",
+                        fontSize: "12px",
+                        fontWeight: 800,
+                        cursor: removingGroupMembers ? "wait" : "pointer",
+                      }}
+                    >
+                      {removingGroupMembers
+                        ? "Quitando integrantes..."
+                        : "Eliminar del grupo"}
+                    </button>
+                  </div>
+                )}
             </>
           ) : (
             <>
@@ -1758,6 +1762,51 @@ export default function SuperAdminPage({
           )}
         </section>
 
+        {/* VIARANK_AGENDA_DEPORTIVA_ADMIN */}
+        {isSuperAdmin && !selectedGroup && (
+          <section
+            style={{
+              background: "#061a30",
+              border: "1px solid rgba(20,140,255,0.55)",
+              borderRadius: "16px",
+              padding: "16px",
+            }}
+          >
+            <h2 style={{ margin: "0 0 6px", fontSize: "19px" }}>
+              Agenda deportiva
+            </h2>
+
+            <p style={{
+              margin: "0 0 12px",
+              color: "#9fb5cc",
+              fontSize: "12px",
+            }}>
+              Administrar competencias, grandes acontecimientos deportivos,
+              ferias y exposiciones.
+            </p>
+
+            <button
+              type="button"
+              onClick={() => setAgendaAbierta(valor => !valor)}
+              style={{
+                width: "100%",
+                padding: "11px 14px",
+                borderRadius: "10px",
+                border: "1px solid #148cff",
+                background: "linear-gradient(180deg, #1465a5, #073c72)",
+                color: "#ffffff",
+                fontWeight: 800,
+                fontSize: "13px",
+                cursor: "pointer",
+                boxShadow: "0 3px 0 #052b51",
+              }}
+            >
+              {agendaAbierta ? "Cerrar administración" : "Administrar Agenda deportiva"}
+            </button>
+            {agendaAbierta && <AgendaDeportivaAdmin />}
+
+          </section>
+        )}
         {isSuperAdmin && !selectedGroup && (
           <section
             style={{

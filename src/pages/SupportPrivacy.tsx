@@ -45,6 +45,7 @@ const sections = [
   {
     title: "6. Ubicación y recorridos",
     paragraphs: [
+      "Durante el registro deportivo, ViaRank puede utilizar el reconocimiento de actividad física de Android, con autorización del usuario, para detectar posibles períodos de inactividad o traslados y emitir avisos. ViaRank utiliza estas detecciones localmente en el dispositivo. Los permisos y avisos pueden administrarse desde el perfil y la configuración de Android.",
       "Las funciones que registran actividades mediante GPS pueden necesitar acceso a la ubicación del dispositivo. Se solicitarán los permisos que correspondan y el usuario podrá administrarlos desde la configuración del dispositivo.",
       "Las actividades importadas también pueden contener información de recorridos, según los datos compartidos por la plataforma de origen y los permisos otorgados.",
     ],
@@ -103,7 +104,7 @@ const sections = [
   {
     title: "15. Responsable y contacto",
     paragraphs: [
-      "Titular y desarrollador: AJD. Aplicación: ViaRank. País: Argentina. Correo: viarank.app@gmail.com. Sitio web: https://viarank-1.onrender.com.",
+      "Titular y desarrollador: AJD. Aplicación: ViaRank. País: Argentina. Correo: viarank.app@gmail.com. Sitio web: https://viarank.onrender.com.",
     ],
   },
 ];
@@ -160,14 +161,34 @@ export default function SupportPrivacy() {
             ← Volver a ViaRank
           </button>
           <h1 style={{ margin: "0 0 8px", fontSize: "28px" }}>Soporte y privacidad</h1>
-          <p style={{ margin: "0 0 24px", color: "#b8cde5", lineHeight: 1.6 }}>Política de Privacidad de ViaRank. Última actualización: 14 de octubre de 2026.</p>
+          <p style={{ margin: "0 0 24px", color: "#b8cde5", lineHeight: 1.6 }}>Política de Privacidad de ViaRank. Última actualización: 9 de diciembre de 2026.</p>
           <section style={{ marginBottom: "30px" }}>
             <h2 style={{ fontSize: "20px" }}>Soporte</h2>
             <p style={{ lineHeight: 1.7, color: "#d1e2f5" }}>Si necesitás ayuda con ViaRank, las conexiones deportivas o tus datos, escribinos por correo electrónico.</p>
             <a href="mailto:viarank.app@gmail.com" style={{ color: "#ea580c", fontWeight: 700, textDecoration: "none" }}>viarank.app@gmail.com</a>
             <p style={{ color: "#b8cde5" }}>Titular y desarrollador: <strong style={{ color: "#ffffff" }}>AJD</strong></p>
           </section>
-          <h2 style={{ fontSize: "24px", marginBottom: "20px" }}>Política de Privacidad</h2>
+          <section style={{ marginBottom: "26px" }}>
+            <h2 style={{ fontSize: "20px" }}>Créditos de audio</h2>
+            <p style={{ fontSize: "13px", lineHeight: 1.7 }}>
+              Aviso sonoro basado en{" "}
+              <a
+                href="https://freesound.org/people/waterboy920/sounds/207329/"
+                style={{ color: "#8fcaff" }}
+              >
+                Boatswains whistle 1.wav
+              </a>
+              {" "}de waterboy920, bajo licencia{" "}
+              <a
+                href="https://creativecommons.org/licenses/by/4.0/"
+                style={{ color: "#8fcaff" }}
+              >
+                Creative Commons CC BY 4.0
+              </a>.
+              Audio recortado y ajustado de volumen para ViaRank.
+            </p>
+          </section>
+<h2 style={{ fontSize: "24px", marginBottom: "20px" }}>Política de Privacidad</h2>
           {sections.map((section) => (
             <section key={section.title} style={{ marginBottom: "26px" }}>
               <h3 style={{ fontSize: "19px", color: "#ffffff", marginBottom: "12px" }}>{section.title}</h3>

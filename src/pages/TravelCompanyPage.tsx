@@ -276,7 +276,7 @@ export default function TravelCompanyPage() {
             onClick={() =>
               navigate("/", {
                 state: {
-                  internalReturn: true,
+                  internalReturn: true, returnSport: location.state?.returnSport,
                   user: location.state?.user,
                 },
               })

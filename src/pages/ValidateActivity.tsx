@@ -1,324 +1,442 @@
+import { HealthConnect, autorizarHealthConnect, obtenerAutorizacionHealthConnect, desconectarHealthConnect } from "../healthConnectSync";
+import huaweiDeviceLogo from "../assets/devices/huawei.png";
+import gloryfitproDeviceLogo from "../assets/devices/gloryfitpro.png";
+import igpsportDeviceLogo from "../assets/devices/igpsport.png";
+import zeppDeviceLogo from "../assets/devices/zepp.png";
+import fitbitDeviceLogo from "../assets/devices/fitbit.png";
+import corosDeviceLogo from "../assets/devices/coros.png";
+import polarDeviceLogo from "../assets/devices/polar.png";
+import suuntoDeviceLogo from "../assets/devices/suunto.png";
+import honorDeviceLogo from "../assets/devices/honor.png";
+import dafitDeviceLogo from "../assets/devices/da-fit.png";
+import { useState } from "react";
+import samsungLogo from "../assets/devices/samsung-health.png";
+import xiaomiLogo from "../assets/devices/mi-fitness.png";
 import { useLocation, useNavigate } from "react-router-dom";
-import { registerPlugin } from "@capacitor/core";
-import { loginWithStrava } from "../services/strava";
-import stravaConnectOfficial from "../assets/strava-connect-official.svg";
+import { Capacitor } from "@capacitor/core";
 import viarankHeaderLogo from "../assets/viarank-header-logo-clean.png";
-interface HealthConnectPlugin {
-  requestHealthPermissions(): Promise<void>;
-  checkPermissions(): Promise<{ exercise: boolean; distance: boolean; allGranted: boolean }>;
-  readActivities(): Promise<{ count: number; activities: unknown[] }>;
-  readDistances(): Promise<{ count: number; totalKilometers: number; distances: unknown[] }>;
-}
+import healthConnectLogo from "../assets/health-connect-official.png";
 
-const HealthConnect = registerPlugin<HealthConnectPlugin>("HealthConnect");
+
+
 export default function ValidateActivity() {
   const navigate = useNavigate();
   const location = useLocation();
+
 async function requestHealthConnectPermissions() {
+  if (Capacitor.getPlatform() !== "android") {
+    alert("Health Connect requiere Android.");
+    return;
+  }
+
+  const token = localStorage.getItem("viarank_auth_token");
+
+  if (!token) {
+    alert("Necesitas iniciar sesion en ViaRank.");
+    return;
+  }
+
   try {
-    await HealthConnect.requestHealthPermissions();
-    const permissions = await HealthConnect.checkPermissions();
-    if (permissions.allGranted) {
-      const result = await HealthConnect.readDistances();
-      const distancias = (result.distances as any[]).slice().sort((a: any, b: any) => new Date(a.startTime).getTime() - new Date(b.startTime).getTime());
-      const grupos: any[][] = [];
-      for (const d of distancias) {
-        const ultimoGrupo = grupos[grupos.length - 1];
-        const ultimoRegistro = ultimoGrupo?.[ultimoGrupo.length - 1];
-        const diferenciaMinutos = ultimoRegistro ? (new Date(d.startTime).getTime() - new Date(ultimoRegistro.endTime).getTime()) / 60000 : Infinity;
-        if (ultimoGrupo && diferenciaMinutos <= 3) {
-          ultimoGrupo.push(d);
-        } else {
-          grupos.push([d]);
-        }
+    const respuesta = await fetch(
+      "https://viarank.onrender.com/api/strava-status",
+      {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
       }
-      const resumen = grupos.map((g: any[]) => ({ inicio: g[0].startTime, fin: g[g.length - 1].endTime, kilometros: g.reduce((s: number, d: any) => s + Number(d.kilometers), 0), registros: g.length, duracionMinutos: (new Date(g[g.length - 1].endTime).getTime() - new Date(g[0].startTime).getTime()) / 60000 }));
-      const candidatas = resumen.filter((a: any) => a.duracionMinutos >= 5 && a.registros >= 5);
-      alert("Actividades candidatas: " + candidatas.length + "\n\n" + candidatas.slice().reverse().slice(0, 10).map((a: any) => String(a.inicio) + " -> " + String(a.fin) + "\n" + a.kilometros.toFixed(3) + " km | " + a.duracionMinutos.toFixed(0) + " min | " + a.registros + " registros").join("\n\n"));
-    } else {
-      alert("Health Connect: faltan permisos");
+    );
+
+    if (!respuesta.ok) {
+      throw new Error("No se pudo verificar la cuenta");
     }
+
+    const datos = await respuesta.json();
+    const userId = datos.user?.id;
+
+    if (typeof userId !== "string" || !userId.trim()) {
+      throw new Error("Cuenta no disponible");
+    }
+
+    if (localStorage.getItem("viarank_auth_token") !== token) {
+      throw new Error("La sesion ha cambiado");
+    }
+
+    if (obtenerAutorizacionHealthConnect(userId) !== null) {
+      if (window.confirm(
+        "Health Connect ya esta conectado.\n\n" +
+        "Deseas desactivar la sincronizacion automatica?"
+      )) {
+        desconectarHealthConnect(userId);
+        alert("Sincronizacion automatica desactivada.");
+      }
+      return;
+    }
+
+    const autorizado = window.confirm(
+      "Conectar Health Connect\n\n" +
+      "Autorizas a ViaRank a leer e importar tus nuevas " +
+      "actividades deportivas de este telefono " +
+      "en tu cuenta actual.\n\n" +
+      "No se importara automaticamente el historial anterior.\n\n" +
+      "Confirma que los datos deportivos de este telefono son tuyos."
+    );
+
+    if (!autorizado) return;
+
+    await HealthConnect.requestHealthPermissions();
+
+    const permisos = await HealthConnect.checkPermissions();
+
+    if (!permisos.allGranted) {
+      alert("Health Connect: faltan permisos.");
+      return;
+    }
+
+    if (localStorage.getItem("viarank_auth_token") !== token) {
+      throw new Error("La sesion ha cambiado");
+    }
+
+    autorizarHealthConnect(userId);
+
+    alert(
+      "Health Connect autorizado correctamente.\n\n" +
+      "ViaRank sincronizara tus nuevas actividades " +
+      "cuando ingreses a la aplicacion."
+    );
+
   } catch (error) {
     alert("Error Health Connect: " + String(error));
   }
 }
-  return (
-    <div
-      style={{
-       minHeight: "100vh",
-background: "#ffffff",
-color: "#f8fafc",
-padding: "24px 18px 40px",
-        fontFamily: "Arial, sans-serif",
-      }}
-    >
-<div
-  style={{
-    maxWidth: "1050px",
-    margin: "0 auto 18px",
-    background: "#071d38",
-    borderRadius: "18px",
-    padding: "14px 22px",
-    boxSizing: "border-box",
-    display: "flex",
-    alignItems: "center",
-  }}
->
-  <img
-    src={viarankHeaderLogo}
-    alt="ViaRank"
-    style={{
-      width: "285px",
-      height: "58px",
-      objectFit: "contain",
-      objectPosition: "left center",
-      display: "block",
-    }}
-  />
-</div>
-      <div
-        style={{
-          maxWidth: "1050px",
-          margin: "0 auto",
-          background: "#071d38",
-          border: "1px solid #148cff",
-          borderRadius: "20px",
-          padding: "28px",
-          boxShadow: "0 18px 45px rgba(0,0,0,0.35)",
-        }}
-      >
-        <button
-          onClick={() => navigate("/", { state: { internalReturn: true, user: location.state?.user } })}
-          style={{
-            padding: "11px 18px",
-            borderRadius: "11px",
-            border: "1px solid #148cff",
-            background: "#0d3158",
-            color: "#ffffff",
-            fontWeight: 700,
-            fontSize: "15px",
-            cursor: "pointer",
-            marginBottom: "28px",
-          }}
-        >
-          ← Volver
-        </button>
 
-        <h1
-          style={{
-            margin: 0,
-            fontSize: "34px",
-            fontWeight: 800,
-            color: "#ffffff",
-          }}
-        >
-          Validar actividad
+  const [selected, setSelected] = useState<string | null>(null);
+
+  const [intervalsBusy, setIntervalsBusy] = useState(false);
+
+  async function gestionarIGPSPORT() {
+    if (intervalsBusy) return;
+
+    const token = localStorage.getItem("viarank_auth_token");
+
+    if (!token) {
+      alert("Necesitas iniciar sesion en ViaRank.");
+      return;
+    }
+
+    setIntervalsBusy(true);
+
+    try {
+      const api = "https://viarank.onrender.com/api/intervals";
+
+      async function consultar(ruta: string, method = "GET") {
+        const respuesta = await fetch(api + ruta, {
+          method,
+          headers: { Authorization: `Bearer ${token}` },
+          cache: "no-store",
+          signal: AbortSignal.timeout(20000)
+        });
+
+        if (!respuesta.ok) {
+          throw new Error("Servicio no disponible");
+        }
+
+        if (localStorage.getItem("viarank_auth_token") !== token) {
+          throw new Error("La sesion ha cambiado");
+        }
+
+        return respuesta.json();
+      }
+
+      const estado = await consultar("/status");
+
+      if (estado.connected === true) {
+        if (window.confirm("iGPSPORT conectado. Deseas desconectarlo?")) {
+          await consultar("/disconnect", "POST");
+          alert("iGPSPORT desconectado.");
+        }
+        return;
+      }
+
+      if (estado.connected !== false) {
+        throw new Error("Estado de conexion desconocido");
+      }
+
+      if (!window.confirm(
+        "Vincula primero iGPSPORT con Intervals.icu. " +
+        "Luego autoriza a ViaRank a consultar tus nuevas actividades."
+      )) return;
+
+      const datos = await consultar("/authorize", "POST");
+      const url = new URL(datos.url);
+
+      if (
+        url.origin !== "https://intervals.icu" ||
+        url.pathname !== "/oauth/authorize"
+      ) {
+        throw new Error("Direccion de autorizacion incorrecta");
+      }
+
+      if (Capacitor.isNativePlatform()) {
+        const { Browser } = await import("@capacitor/browser");
+        await Browser.open({ url: url.toString() });
+      } else {
+        window.location.assign(url.toString());
+      }
+
+    } catch {
+      alert("No se pudo completar la conexion con iGPSPORT.");
+    } finally {
+      setIntervalsBusy(false);
+    }
+  }
+
+  const devices = [
+    { name: "Samsung Health", logo: samsungLogo },
+    { name: "Mi Fitness", logo: xiaomiLogo },
+    { name: "Amazfit / Zepp", logo: zeppDeviceLogo },
+    { name: "Huawei Health", logo: huaweiDeviceLogo },
+    { name: "Fitbit", logo: fitbitDeviceLogo },
+    { name: "COROS", logo: corosDeviceLogo },
+    { name: "Polar", logo: polarDeviceLogo },
+    { name: "Suunto", logo: suuntoDeviceLogo },
+    { name: "HONOR Health", logo: honorDeviceLogo },
+    { name: "Da Fit", logo: dafitDeviceLogo },
+    { name: "GloryFitPro", logo: gloryfitproDeviceLogo },
+    { name: "Garmin" },
+    { name: "iGPSPORT", logo: igpsportDeviceLogo },
+    { name: "Health Connect", logo: healthConnectLogo },
+  ];
+
+  const healthSupported =
+    selected === "Samsung Health" ||
+    selected === "Mi Fitness" ||
+    selected === "Health Connect";
+
+  return (
+    <main className="vr-device-page">
+      <style>{`
+        .vr-device-page{
+          min-height:100dvh;
+          box-sizing:border-box;
+          padding:16px 15px 35px;
+          color:#eef8ff;
+          font-family:Arial,Helvetica,sans-serif;
+          background:
+            radial-gradient(ellipse at 90% 5%,#17649766,transparent 45%),
+            radial-gradient(ellipse at 0% 65%,#007cb633,transparent 45%),
+            linear-gradient(160deg,#06172e,#092a4c,#06182f);
+        }
+        .vr-device-wrap{max-width:620px;margin:auto}
+        .vr-device-head{
+          display:flex;align-items:center;
+          justify-content:space-between;gap:12px;
+        }
+        .vr-device-logo{
+          width:min(195px,53vw);height:50px;
+          object-fit:contain;
+        }
+        .vr-device-title{
+          text-align:center;color:#ff9a43;
+          font-size:26px;margin:22px 0;
+        }
+        .vr-device-grid{
+          display:grid;
+          grid-template-columns:repeat(2,minmax(0,1fr));
+          gap:15px 12px;margin:20px 0 25px;
+        }
+        .vr-device-pill{
+          display:flex;align-items:center;
+          justify-content:center;gap:7px;
+          width:100%;min-height:49px;
+          padding:7px 9px;box-sizing:border-box;
+          border:1px solid #ffffff;
+          border-radius:30px;
+          background:linear-gradient(180deg,#fff,#f4f7fa 48%,#dce5ed);
+          box-shadow:inset 0 2px 2px #fff,
+            inset 0 -2px 3px #9aaebd,
+            0 5px 0 #758da3,0 9px 12px #0006;
+          color:#18344d;font-size:13px;
+          font-weight:800;cursor:pointer;
+        }
+        .vr-device-pill img{
+          width:29px;height:29px;object-fit:contain;
+          flex-shrink:0;border-radius:7px;
+        }
+        .vr-device-action{
+          width:100%;padding:12px;
+          border:1px solid #62c6f3;
+          border-radius:15px;color:white;
+          font-size:15px;font-weight:800;
+          background:linear-gradient(#267eae,#103e68);
+          box-shadow:inset 0 2px 2px #ffffff55,
+            0 5px 0 #041a30,0 8px 12px #0006;
+          cursor:pointer;
+        }
+        .vr-device-primary{
+          background:linear-gradient(#25c77a,#08613c);
+          border-color:#5be7a3;
+          box-shadow:inset 0 2px 2px #ffffff66,
+            0 5px 0 #033b24,0 8px 12px #0006;
+        }
+        .vr-device-back{
+          width:auto;padding:7px 13px;
+          font-size:13px;
+        }
+        .vr-device-pill:active,
+        .vr-device-action:active{
+          transform:translateY(3px);
+          box-shadow:0 2px 3px #0005;
+        }
+        .vr-device-caption{
+          text-align:center;color:#b7d8ec;
+          font-size:13px;margin:16px 0;
+        }
+        .vr-device-detail{
+          margin:20px 0;padding:20px;
+          border:1px solid #3986b5;
+          border-radius:20px;
+          background:linear-gradient(145deg,#174b72,#09243e);
+        }
+        .vr-device-detail h2{
+          color:#ffac64;margin:0 0 16px;
+        }
+        .vr-device-detail p{
+          font-size:15px;line-height:1.6;
+        }
+        .vr-device-footer{
+          display:grid;gap:15px;margin-top:24px;
+        }
+      `}</style>
+
+      <div className="vr-device-wrap">
+        <header className="vr-device-head">
+          <img className="vr-device-logo"
+            src={viarankHeaderLogo} alt="ViaRank" />
+          <button className="vr-device-action vr-device-back"
+            onClick={() => selected ? setSelected(null) :
+              navigate("/", { state: {
+                internalReturn: true,
+                user: location.state?.user
+              } })}>
+            ← Volver
+          </button>
+        </header>
+
+        <h1 className="vr-device-title">
+          Conectar dispositivos
         </h1>
 
-        <p
-          style={{
-            color: "#8ecbff",
-            fontSize: "17px",
-            lineHeight: 1.6,
-            marginTop: "10px",
-            marginBottom: "30px",
-          }}
-        >
-          Vinculá una fuente de actividad para validar tus registros deportivos
-          en ViaRank.
-        </p>
+        {!selected ? (
+          <>
+            <button className="vr-device-action vr-device-primary"
+              onClick={() => setSelected("ViaRank")}>
+              Registrar con ViaRank
+            </button>
 
-        {/* STRAVA */}
-        <div
-          style={{
-            background:
-              "linear-gradient(135deg, #071d38 0%, #0d3158 72%, rgba(252,76,2,0.16) 100%)",
-            border: "1px solid #fc4c02",
-            borderRadius: "18px",
-            padding: "28px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              justifyContent: "space-between",
-              gap: "30px",
-              flexWrap: "wrap",
-              alignItems: "center",
-            }}
-          >
-            <div
-              style={{
-                flex: "1 1 430px",
-              }}
-            >
-              <div
-                style={{
-                  color: "#fc4c02",
-                  fontSize: "42px",
-                  fontWeight: 900,
-                  letterSpacing: "-2px",
-                  marginBottom: "18px",
-                }}
-              >
-                STRAVA
-              </div>
+            <p className="vr-device-caption">
+              Elegí tu aplicación o dispositivo
+            </p>
 
-              <h2
-                style={{
-                  fontSize: "25px",
-                  margin: "0 0 12px 0",
-                  color: "#ffffff",
-                }}
-              >
-                Conectá tu cuenta de Strava
-              </h2>
+            <div className="vr-device-grid">
+              {devices.map(device => (
+                <button key={device.name}
+                  className="vr-device-pill"
+                  onClick={() => setSelected(device.name)}>
+                  {device.logo && (
+                    <img src={device.logo} alt="" />
+                  )}
+                  <span>{device.name}</span>
+                </button>
+              ))}
+            </div>
 
-              <p
-                style={{
-                  color: "#cbd5e1",
-                  fontSize: "16px",
-                  lineHeight: 1.65,
-                  marginBottom: "22px",
-                  maxWidth: "560px",
-                }}
-              >
-                Usá Strava para importar y validar tus actividades en ViaRank.
-                Los registros importados podrán utilizarse para tus rankings.
+            <div className="vr-device-footer">
+              <button className="vr-device-action"
+                onClick={() => setSelected("Otro dispositivo")}>
+                Tengo otro dispositivo
+              </button>
+              <button className="vr-device-action"
+                onClick={() => setSelected("Actividades anteriores")}>
+                Validar actividades anteriores
+              </button>
+            </div>
+          </>
+        ) : (
+          <section className="vr-device-detail">
+            <h2>{selected}</h2>
+
+            {selected === "ViaRank" ? (
+              <p>
+                Ingresá a tu deporte favorito y presioná
+                el botón verde Registrar actividad.
+                ViaRank utilizará el GPS de tu teléfono.
               </p>
-
-              <div
-                style={{
-                  display: "grid",
-                  gap: "14px",
-                  fontSize: "15px",
-                  color: "#f8fafc",
-                }}
-              >
-                <div>🟠 Importá tus actividades desde Strava</div>
-                <div>🟠 Validá tus registros deportivos</div>
-                <div>🟠 Competí con datos verificados en los rankings</div>
-              </div>
-            </div>
-
-            <div
-              style={{
-                flex: "0 1 340px",
-                width: "100%",
-                textAlign: "center",
-              }}
-            >
-         
-              
-             
-<button
-  onClick={loginWithStrava}
-  style={{
-    padding: 0,
-    border: "none",
-    background: "transparent",
-    cursor: "pointer",
-  }}
->
-  <img
-    src={stravaConnectOfficial}
-    alt="Connect with Strava"
-    style={{
-      width: "193px",
-      height: "48px",
-      display: "block",
-    }}
-  />
-</button>
-                            <div
-                style={{
-                  marginTop: "12px",
-                  color: "#94a3b8",
-                  fontSize: "13px",
-                  lineHeight: 1.5,
-                }}
-              >
-                La conexión para nuevos atletas se habilitará cuando ampliemos
-                el acceso autorizado de Strava.
-              </div>
-            </div>
-          </div>
-        </div>
-<button
-  onClick={requestHealthConnectPermissions}
-  style={{
-    marginTop: "20px",
-    padding: "12px 20px",
-    borderRadius: "10px",
-    border: "1px solid #148cff",
-    background: "#148cff",
-    color: "#ffffff",
-    fontSize: "15px",
-    fontWeight: 700,
-    cursor: "pointer",
-  }}
->
-  Conectar con Health Connect
-</button>
-        {/* COMO FUNCIONA */}
-        <div
-          style={{
-            marginTop: "24px",
-            background: "#0b2a4d",
-            border: "1px solid #148cff",
-            borderRadius: "16px",
-            padding: "20px",
-          }}
-        >
-          <div
-            style={{
-              display: "flex",
-              gap: "14px",
-              alignItems: "flex-start",
-            }}
-          >
-            <div
-              style={{
-                width: "38px",
-                height: "38px",
-                minWidth: "38px",
-                borderRadius: "50%",
-                background: "#148cff",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                fontWeight: 900,
-                color: "#ffffff",
-              }}
-            >
-              i
-            </div>
-
-            <div>
-              <div
-                style={{
-                  fontSize: "18px",
-                  fontWeight: 800,
-                  marginBottom: "6px",
-                }}
-              >
-                ¿Cómo funciona?
-              </div>
-
-              <div
-                style={{
-                  color: "#cbd5e1",
-                  lineHeight: 1.6,
-                }}
-              >
-                Cuando una fuente de actividad esté vinculada, ViaRank podrá
-                importar sus registros deportivos y utilizarlos para validar
-                kilómetros, tiempos y demás datos de los rankings.
-              </div>
-            </div>
-          </div>
-        </div>
+            ) : selected === "Actividades anteriores" ? (
+              <p>
+                Consultá al administrador de tu grupo
+                para solicitar la validación de tus
+                actividades anteriores. Los kilómetros
+                autorizados corresponden únicamente
+                a ese grupo.
+              </p>
+            ) : selected === "Otro dispositivo" ? (
+              <p>
+                Consultá si la aplicación de tu dispositivo
+                permite compartir entrenamientos con
+                Health Connect.
+              </p>
+            ) : selected === "iGPSPORT" ? (
+              <>
+                <p>
+                  Vinculá iGPSPORT con Intervals.icu para
+                  sincronizar tus actividades con ViaRank.
+                </p>
+                <button
+                  className="vr-device-action vr-device-primary"
+                  onClick={gestionarIGPSPORT}
+                  disabled
+                >
+                  Conectar iGPSPORT
+                </button>
+                <p className="vr-device-caption">
+                  Conexión en preparación.
+                </p>
+              </>
+            ) : healthSupported ? (
+              <>
+                {selected !== "Health Connect" && (
+                  <p>
+                    Buscá Health Connect en los ajustes
+                    de {selected} y autorizá el intercambio
+                    de entrenamientos y distancias.
+                  </p>
+                )}
+                <p>
+                  Permití que ViaRank consulte tus
+                  actividades mediante Health Connect.
+                </p>
+                <button
+                  className="vr-device-action vr-device-primary"
+                  onClick={requestHealthConnectPermissions}>
+                  Conectar
+                </button>
+                <p className="vr-device-caption">
+                  Conexión en pruebas. Importación al
+                  ranking todavía no habilitada.
+                </p>
+              </>
+            ) : (
+              <p>
+                {selected === "Garmin" ||
+                 selected === "iGPSPORT"
+                  ? "Autorización pendiente."
+                  : "Compatibilidad en evaluación."}
+                {" "}La conexión todavía no está habilitada.
+              </p>
+            )}
+          </section>
+        )}
       </div>
-    </div>
+    </main>
   );
 }

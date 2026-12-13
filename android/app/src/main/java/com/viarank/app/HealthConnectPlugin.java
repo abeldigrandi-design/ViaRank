@@ -33,12 +33,19 @@ public class HealthConnectPlugin extends Plugin {
 
     @PluginMethod
     public void requestHealthPermissions(PluginCall call) {
-        MainActivity activity = (MainActivity) getActivity();
-        activity.requestHealthConnectPermissions();
+        try {
+            int status = HealthConnectClient.getSdkStatus(getContext());
 
-        JSObject response = new JSObject();
-        response.put("requested", true);
-        call.resolve(response);
+            if (status != HealthConnectClient.SDK_AVAILABLE) {
+                call.reject("Health Connect no disponible. Verifica su instalacion, actualizacion y compatibilidad.");
+                return;
+            }
+
+            MainActivity activity = (MainActivity) getActivity();
+            activity.requestHealthConnectPermissions(call);
+        } catch (Exception e) {
+            call.reject("No se pudo conectar con Health Connect", e);
+        }
     }
 
     @PluginMethod
@@ -96,26 +103,29 @@ public class HealthConnectPlugin extends Plugin {
     }
 
 
-    @PluginMethod
-    public void readActivities(PluginCall call) {
+    private <T extends androidx.health.connect.client.records.Record>
+    void readAllPages(
+        HealthConnectClient client,
+        kotlin.reflect.KClass<T> recordType,
+        TimeRangeFilter timeRange,
+        String pageToken,
+        java.util.List<T> records,
+        java.util.Set<String> tokens,
+        java.util.function.Consumer<java.util.List<T>> onSuccess,
+        java.util.function.Consumer<Exception> onError
+    ) {
         try {
-            HealthConnectClient client = HealthConnectClient.getOrCreate(getContext());
+            ReadRecordsRequest<T> request = new ReadRecordsRequest<>(
+                recordType,
+                timeRange,
+                Collections.emptySet(),
+                false,
+                1000,
+                pageToken
+            );
 
-            Instant endTime = Instant.now();
-            Instant startTime = endTime.minusSeconds(30L * 24L * 60L * 60L);
-
-            ReadRecordsRequest<ExerciseSessionRecord> request =
-                new ReadRecordsRequest<>(
-                    JvmClassMappingKt.getKotlinClass(ExerciseSessionRecord.class),
-                    TimeRangeFilter.between(startTime, endTime),
-                    Collections.emptySet(),
-                    false,
-                    1000,
-                    null
-                );
-
-            Continuation<ReadRecordsResponse<ExerciseSessionRecord>> continuation =
-                new Continuation<ReadRecordsResponse<ExerciseSessionRecord>>() {
+            Continuation<ReadRecordsResponse<T>> continuation =
+                new Continuation<ReadRecordsResponse<T>>() {
                     @Override
                     public CoroutineContext getContext() {
                         return EmptyCoroutineContext.INSTANCE;
@@ -127,17 +137,126 @@ public class HealthConnectPlugin extends Plugin {
                             ResultKt.throwOnFailure(result);
 
                             @SuppressWarnings("unchecked")
-                            ReadRecordsResponse<ExerciseSessionRecord> response =
-                                (ReadRecordsResponse<ExerciseSessionRecord>) result;
+                            ReadRecordsResponse<T> response =
+                                (ReadRecordsResponse<T>) result;
 
-                            JSArray activities = new JSArray();
+                            records.addAll(response.getRecords());
 
-                            for (ExerciseSessionRecord record : response.getRecords()) {
+                            String next = response.getPageToken();
+
+                            if (next == null || next.isEmpty()) {
+                                onSuccess.accept(records);
+                            } else {
+                                if (!tokens.add(next)) {
+                                    throw new IllegalStateException(
+                                        "Health Connect repitio una pagina"
+                                    );
+                                }
+
+                                readAllPages(
+                                    client, recordType, timeRange,
+                                    next, records, tokens,
+                                    onSuccess, onError
+                                );
+                            }
+                        } catch (Exception error) {
+                            onError.accept(error);
+                        }
+                    }
+                };
+
+            Object result = client.readRecords(request, continuation);
+
+            if (result != IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
+                continuation.resumeWith(result);
+            }
+        } catch (Exception error) {
+            onError.accept(error);
+        }
+    }
+
+    @PluginMethod
+    public void readActivities(PluginCall call) {
+        try {
+            HealthConnectClient client = HealthConnectClient.getOrCreate(getContext());
+
+            Instant endTime = Instant.now();
+            Instant startTime = endTime.minusSeconds(30L * 24L * 60L * 60L);
+
+            readAllPages(
+                client,
+                JvmClassMappingKt.getKotlinClass(ExerciseSessionRecord.class),
+                TimeRangeFilter.between(startTime, endTime),
+                null,
+                new java.util.ArrayList<>(),
+                new java.util.HashSet<>(),
+                records -> {
+                    JSArray activities = new JSArray();
+
+                            for (ExerciseSessionRecord record : records) {
                                 JSObject activity = new JSObject();
                                 activity.put("id", record.getMetadata().getId());
                                 activity.put("exerciseType", record.getExerciseType());
                                 activity.put("startTime", record.getStartTime().toString());
                                 activity.put("endTime", record.getEndTime().toString());
+
+                                long elapsedMillis =
+                                    java.time.Duration.between(
+                                        record.getStartTime(),
+                                        record.getEndTime()
+                                    ).toMillis();
+
+                                long pausedMillis = 0;
+                                int pauseCount = 0;
+
+                                for (
+                                    androidx.health.connect.client.records.ExerciseSegment segment
+                                    : record.getSegments()
+                                ) {
+                                    int segmentType = segment.getSegmentType();
+
+                                    if (
+                                        segmentType ==
+                                            androidx.health.connect.client.records.ExerciseSegment.EXERCISE_SEGMENT_TYPE_PAUSE ||
+                                        segmentType ==
+                                            androidx.health.connect.client.records.ExerciseSegment.EXERCISE_SEGMENT_TYPE_REST
+                                    ) {
+                                        pausedMillis += Math.max(
+                                            0L,
+                                            java.time.Duration.between(
+                                                segment.getStartTime(),
+                                                segment.getEndTime()
+                                            ).toMillis()
+                                        );
+
+                                        pauseCount++;
+                                    }
+                                }
+
+                                activity.put(
+                                    "elapsedSeconds",
+                                    elapsedMillis / 1000L
+                                );
+
+                                activity.put(
+                                    "exerciseDurationSeconds",
+                                    Math.max(0L, elapsedMillis - pausedMillis) / 1000L
+                                );
+
+                                activity.put(
+                                    "pausedSeconds",
+                                    pausedMillis / 1000L
+                                );
+
+                                activity.put(
+                                    "pauseCount",
+                                    pauseCount
+                                );
+
+                                activity.put(
+                                    "segmentCount",
+                                    record.getSegments().size()
+                                );
                                 activity.put(
                                     "source",
                                     record.getMetadata().getDataOrigin().getPackageName()
@@ -151,22 +270,14 @@ public class HealthConnectPlugin extends Plugin {
                             }
 
                             JSObject output = new JSObject();
-                            output.put("count", response.getRecords().size());
+                            output.put("count", records.size());
                             output.put("activities", activities);
-
-                            call.resolve(output);
-
-                        } catch (Exception error) {
-                            call.reject("Error leyendo actividades de Health Connect", error);
-                        }
-                    }
-                };
-
-            Object immediateResult = client.readRecords(request, continuation);
-
-            if (immediateResult != IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
-                continuation.resumeWith(immediateResult);
-            }
+                    call.resolve(output);
+                },
+                error -> call.reject(
+                    "Error leyendo Health Connect", error
+                )
+            );
 
         } catch (Exception error) {
             call.reject("Error iniciando lectura de Health Connect", error);
@@ -181,36 +292,18 @@ public class HealthConnectPlugin extends Plugin {
             Instant endTime = Instant.now();
             Instant startTime = endTime.minusSeconds(30L * 24L * 60L * 60L);
 
-            ReadRecordsRequest<DistanceRecord> request =
-                new ReadRecordsRequest<>(
-                    JvmClassMappingKt.getKotlinClass(DistanceRecord.class),
-                    TimeRangeFilter.between(startTime, endTime),
-                    Collections.emptySet(),
-                    false,
-                    1000,
-                    null
-                );
-
-            Continuation<ReadRecordsResponse<DistanceRecord>> continuation =
-                new Continuation<ReadRecordsResponse<DistanceRecord>>() {
-                    @Override
-                    public CoroutineContext getContext() {
-                        return EmptyCoroutineContext.INSTANCE;
-                    }
-
-                    @Override
-                    public void resumeWith(Object result) {
-                        try {
-                            ResultKt.throwOnFailure(result);
-
-                            @SuppressWarnings("unchecked")
-                            ReadRecordsResponse<DistanceRecord> response =
-                                (ReadRecordsResponse<DistanceRecord>) result;
-
-                            JSArray distances = new JSArray();
+            readAllPages(
+                client,
+                JvmClassMappingKt.getKotlinClass(DistanceRecord.class),
+                TimeRangeFilter.between(startTime, endTime),
+                null,
+                new java.util.ArrayList<>(),
+                new java.util.HashSet<>(),
+                records -> {
+                    JSArray distances = new JSArray();
                             double totalKilometers = 0.0;
 
-                            for (DistanceRecord record : response.getRecords()) {
+                            for (DistanceRecord record : records) {
                                 double kilometers = record.getDistance().getKilometers();
                                 totalKilometers += kilometers;
 
@@ -228,23 +321,15 @@ public class HealthConnectPlugin extends Plugin {
                             }
 
                             JSObject output = new JSObject();
-                            output.put("count", response.getRecords().size());
+                            output.put("count", records.size());
                             output.put("totalKilometers", totalKilometers);
                             output.put("distances", distances);
-
-                            call.resolve(output);
-
-                        } catch (Exception error) {
-                            call.reject("Error leyendo distancias de Health Connect", error);
-                        }
-                    }
-                };
-
-            Object immediateResult = client.readRecords(request, continuation);
-
-            if (immediateResult != IntrinsicsKt.getCOROUTINE_SUSPENDED()) {
-                continuation.resumeWith(immediateResult);
-            }
+                    call.resolve(output);
+                },
+                error -> call.reject(
+                    "Error leyendo Health Connect", error
+                )
+            );
 
         } catch (Exception error) {
             call.reject("Error iniciando lectura de distancias de Health Connect", error);

@@ -1,0 +1,828 @@
+.vr-ad-banner,.vr-ad-hero{position:relative;isolation:isolate;overflow:hidden;background:#06172c;border:1px solid #3889c0;border-radius:14px;color:white;box-sizing:border-box;box-shadow:0 5px 18px #0005}
+.vr-ad-banner{width:100%;height:85px;min-height:85px;padding:0;display:flex;align-items:center;text-align:left;cursor:pointer;font:inherit}
+.vr-ad-art{position:absolute;inset:0;z-index:-1;overflow:hidden;pointer-events:none}
+.vr-ad-backdrop{width:100%;height:100%;object-fit:cover;position:absolute;inset:0;animation:vrAdZoom 12s ease-in-out infinite alternate}
+.vr-ad-photo{position:absolute;top:0;right:0;width:49%;height:100%;object-fit:cover;opacity:0;animation:vrAdPhoto 8s infinite;mask-image:linear-gradient(90deg,transparent,#000 32%)}
+.vr-ad-photo-1{animation-delay:4s}
+.vr-ad-shade{position:absolute;inset:0;background:linear-gradient(90deg,#041226e8 0%,#041226b8 40%,transparent 85%)}
+.vr-ad-shine{position:absolute;inset:-30%;background:linear-gradient(110deg,transparent 43%,#a7eaff26 50%,transparent 57%);animation:vrAdShine 5s infinite;pointer-events:none}
+.vr-ad-banner-copy{position:relative;display:grid;gap:3px;padding:8px 10px;max-width:78%;text-shadow:0 2px 5px #000;line-height:1.1}
+.vr-ad-banner-copy small,.vr-ad-hero-copy small{color:#ffcb55;font-weight:800;letter-spacing:1px;font-size:9px}
+.vr-ad-banner-copy strong{font-size:clamp(16px,5vw,23px);font-weight:950;font-style:italic;white-space:nowrap}
+.vr-ad-banner-copy>span{font-size:11px;color:#fff;white-space:nowrap}
+.vr-ad-arrow{margin-left:auto;margin-right:10px;font-size:28px;color:#fff;background:#06172ca0;border-radius:50%;width:28px;height:28px;display:grid;place-items:center;line-height:1}
+.vr-ad-page{min-height:100dvh;box-sizing:border-box;padding:16px 14px 36px;background:radial-gradient(ellipse at top,#12446c,#061326 65%);color:white;max-width:760px;margin:auto;font-family:inherit}
+.vr-ad-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;gap:12px}.vr-ad-header img{width:min(180px,52%);height:auto}.vr-ad-header button{border:1px solid #4893c2;border-radius:9px;background:#153d5c;color:white;padding:9px 12px;font:inherit;cursor:pointer}
+.vr-ad-hero{min-height:290px;display:flex;align-items:flex-end;padding:22px 16px;border-radius:20px}.vr-ad-hero .vr-ad-backdrop{object-position:65% center}.vr-ad-hero .vr-ad-photo{width:68%}.vr-ad-hero .vr-ad-shade{background:linear-gradient(90deg,#031024e8,#03102455 75%,transparent),linear-gradient(0deg,#031024d9,transparent 65%)}
+.vr-ad-hero-copy{position:relative;max-width:78%;text-shadow:0 3px 8px #000}.vr-ad-hero-copy h1{font-size:clamp(32px,10vw,62px);line-height:.95;font-style:italic;font-weight:950;margin:10px 0}.vr-ad-hero-copy em{color:#ffb327}.vr-ad-hero-copy p{font-size:16px;font-weight:700;margin:12px 0 0;line-height:1.3}
+.vr-ad-message{text-align:center;padding:20px 4px 12px}.vr-ad-message h2{font-size:23px;margin:0 0 8px;color:#ffbd50}.vr-ad-message p{font-size:15px;line-height:1.5;margin:0;color:#e0eaf3}
+.vr-ad-benefits{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0 22px}.vr-ad-benefits span{display:grid;justify-items:center;gap:6px;text-align:center;font-size:12px;font-weight:700;padding:10px 3px;background:#123454;border:1px solid #28577a;border-radius:12px}.vr-ad-benefits b{font-size:25px;color:#ffb327}
+.vr-ad-cta{width:100%;padding:16px 10px;border:1px solid #9bfca7;border-radius:14px;background:linear-gradient(#24c65d,#087b35);box-shadow:0 5px 0 #034c26,0 0 18px #22c55e45;color:white;font:inherit;font-weight:900;cursor:pointer}.vr-ad-cta-group{background:linear-gradient(#238bd8,#14549d);border-color:#7bd2ff;box-shadow:0 5px 0 #082d57,0 0 18px #38bdf845}.vr-ad-cta:active{transform:translateY(3px)}
+@keyframes vrAdZoom{from{transform:scale(1)}to{transform:scale(1.08)}}@keyframes vrAdPhoto{0%,100%{opacity:0;transform:scale(1.05)}12%,38%{opacity:1;transform:scale(1)}50%{opacity:0}}@keyframes vrAdShine{0%,20%{transform:translateX(-90%)}65%,100%{transform:translateX(90%)}}
+@media(prefers-reduced-motion:reduce){.vr-ad-art *{animation:none!important}.vr-ad-photo{opacity:0}}
+
+
+/* VR PUBLICIDAD DIFERENCIADA */
+
+.vr-ad-green {
+    --ad-dark: #06291b;
+    --ad-accent: #b8ff62;
+    --ad-border: #55c981;
+    --ad-panel: #12452e;
+    --ad-glow: #7dff7338;
+    --ad-tint: #16763b;
+}
+
+.vr-ad-purple {
+    --ad-dark: #250c40;
+    --ad-accent: #ffd36b;
+    --ad-border: #bd74f5;
+    --ad-panel: #432065;
+    --ad-glow: #d16bff45;
+    --ad-tint: #8128bd;
+}
+
+.vr-ad-banner.vr-ad-green,
+.vr-ad-banner.vr-ad-purple,
+.vr-ad-page .vr-ad-hero {
+    background: var(--ad-dark);
+    border-color: var(--ad-border);
+    box-shadow: 0 4px 15px var(--ad-glow);
+}
+
+.vr-ad-green .vr-ad-shade {
+    background:
+        linear-gradient(90deg,
+        #052719f5 0%,
+        #07512bb0 42%,
+        #269c3c20 100%);
+}
+
+.vr-ad-purple .vr-ad-shade {
+    background:
+        linear-gradient(90deg,
+        #24083ef5 0%,
+        #56148eb5 42%,
+        #a735df25 100%);
+}
+
+.vr-ad-green .vr-ad-backdrop,
+.vr-ad-green .vr-ad-photo {
+    filter: saturate(1.2) sepia(.18);
+}
+
+.vr-ad-purple .vr-ad-backdrop,
+.vr-ad-purple .vr-ad-photo {
+    filter: saturate(1.25);
+}
+
+.vr-ad-green .vr-ad-shine,
+.vr-ad-purple .vr-ad-shine {
+    background: linear-gradient(
+        110deg,
+        transparent 40%,
+        var(--ad-glow) 50%,
+        transparent 60%
+    );
+}
+
+.vr-ad-banner-copy small,
+.vr-ad-hero-copy small,
+.vr-ad-hero-copy em {
+    color: var(--ad-accent);
+}
+
+.vr-ad-banner-copy strong {
+    animation: vrAdTitleEnter .65s ease-out both;
+}
+
+.vr-ad-purple .vr-ad-banner-copy strong {
+    animation:
+        vrAdTitleEnter .65s ease-out both,
+        vrAdTitleGlow 3s ease-in-out infinite;
+}
+
+.vr-ad-rotating {
+    position: relative;
+    display: block;
+    height: 14px;
+    min-width: 155px;
+    overflow: hidden;
+}
+
+.vr-ad-phrase {
+    position: absolute;
+    left: 0;
+    top: 0;
+    white-space: nowrap;
+    opacity: 0;
+    animation: vrAdPhrase 9s infinite;
+}
+
+.vr-ad-phrase-1 {
+    animation-delay: 3s;
+}
+
+.vr-ad-phrase-2 {
+    animation-delay: 6s;
+}
+
+.vr-ad-arrow {
+    background: var(--ad-dark);
+    animation: vrAdArrow 1.8s ease-in-out infinite;
+}
+
+.vr-ad-page.vr-ad-green,
+.vr-ad-page.vr-ad-purple {
+    background: radial-gradient(
+        ellipse at top,
+        var(--ad-panel),
+        #071526 75%
+    );
+}
+
+.vr-ad-header button {
+    padding: 5px 9px;
+    font-size: 14px;
+}
+
+.vr-ad-header img {
+    width: min(180px, 52%);
+}
+
+.vr-ad-message h2,
+.vr-ad-benefits b {
+    color: var(--ad-accent);
+}
+
+.vr-ad-benefits span {
+    background: var(--ad-panel);
+    border-color: var(--ad-border);
+}
+
+.vr-ad-hero-copy {
+    animation: vrAdTitleEnter .7s ease-out both;
+}
+
+.vr-ad-cta {
+    height: 44px;
+    min-height: 44px;
+    padding: 0 6px;
+    font-size: clamp(11px, 3.4vw, 14px);
+    line-height: 1;
+    white-space: nowrap;
+    border-radius: 10px;
+}
+
+@keyframes vrAdTitleEnter {
+    from {
+        opacity: 0;
+        transform: translateX(-12px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0);
+    }
+}
+
+@keyframes vrAdTitleGlow {
+    0%, 100% {
+        text-shadow: 0 2px 5px #000;
+    }
+    50% {
+        text-shadow: 0 0 12px #f1b8ff;
+    }
+}
+
+@keyframes vrAdPhrase {
+    0% {
+        opacity: 0;
+        transform: translateY(5px);
+    }
+    5%, 27% {
+        opacity: 1;
+        transform: translateY(0);
+    }
+    33.33%, 100% {
+        opacity: 0;
+        transform: translateY(-5px);
+    }
+}
+
+@keyframes vrAdArrow {
+    0%, 100% {
+        transform: translateX(0);
+    }
+    50% {
+        transform: translateX(4px);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-ad-banner-copy strong,
+    .vr-ad-hero-copy,
+    .vr-ad-arrow,
+    .vr-ad-phrase {
+        animation: none !important;
+    }
+
+    .vr-ad-phrase-0 {
+        opacity: 1;
+    }
+}
+
+/* Rotacion publicitaria de seis segundos */
+
+.vr-ad-phrase {
+    animation-duration: 6s;
+}
+
+.vr-ad-phrase-1 {
+    animation-delay: 2s;
+}
+
+.vr-ad-phrase-2 {
+    animation-delay: 4s;
+}
+
+.vr-ad-cta {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+}
+
+/* NUEVAS CAMPANAS VIARANK */
+
+.vr-ad-red {
+    --ad-dark: #290708;
+    --ad-accent: #ffdc72;
+    --ad-border: #ff4242;
+    --ad-panel: #65151b;
+    --ad-glow: #ff303050;
+}
+
+.vr-ad-gold {
+    --ad-dark: #382009;
+    --ad-accent: #ffdc83;
+    --ad-border: #dfa846;
+    --ad-panel: #713b20;
+    --ad-glow: #ffbd4550;
+}
+
+.vr-ad-water {
+    --ad-dark: #083b3b;
+    --ad-accent: #ffdb57;
+    --ad-border: #30d8bd;
+    --ad-panel: #125d58;
+    --ad-glow: #30d8bd50;
+}
+
+.vr-ad-banner.vr-ad-product {
+    background: var(--ad-dark);
+    border-color: var(--ad-border);
+    box-shadow: 0 4px 15px var(--ad-glow);
+}
+
+.vr-ad-product .vr-ad-shade {
+    background: linear-gradient(
+        90deg, var(--ad-dark) 0%,
+        var(--ad-dark) 38%, transparent 100%
+    );
+}
+
+.vr-ad-product .vr-ad-banner-copy {
+    gap: 2px;
+    min-width: 0;
+}
+
+.vr-ad-product .vr-ad-banner-copy strong {
+    font-size: clamp(13px, 4.2vw, 20px);
+}
+
+.vr-ad-product .vr-ad-photo {
+    object-fit: contain;
+    animation-duration: 6s;
+}
+
+.vr-ad-product .vr-ad-photo-1 {
+    animation-delay: 2s;
+}
+
+.vr-ad-product .vr-ad-photo-2 {
+    animation-delay: 4s;
+}
+
+.vr-ad-product .vr-ad-photo-3 {
+    display: none;
+}
+
+.vr-ad-price {
+    color: #ffdf63;
+    font-size: 15px;
+    line-height: 1;
+    animation: vrAdPriceGlow 2s ease-in-out infinite;
+}
+
+.vr-ad-large-price {
+    color: #ffdf63;
+    font-size: 32px;
+    font-weight: 950;
+    margin: 10px 0;
+}
+
+@keyframes vrAdPriceGlow {
+    0%, 100% { text-shadow: 0 2px 4px #000; }
+    50% { text-shadow: 0 0 10px #ffae35; }
+}
+
+.vr-ad-page.vr-ad-red,
+.vr-ad-page.vr-ad-gold,
+.vr-ad-page.vr-ad-water {
+    background: radial-gradient(
+        ellipse at top, var(--ad-panel), #071526 80%
+    );
+}
+
+.vr-ad-large-poster {
+    width: 100%;
+    display: block;
+    height: auto;
+    border-radius: 14px;
+    border: 1px solid var(--ad-border);
+    box-sizing: border-box;
+    box-shadow: 0 4px 18px var(--ad-glow);
+}
+
+.vr-ad-gallery {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 18px;
+}
+
+.vr-ad-gallery img {
+    width: 100%;
+    height: 150px;
+    object-fit: contain;
+    background: var(--ad-dark);
+    border-radius: 10px;
+}
+
+.vr-ad-cta {
+    height: 36px;
+    min-height: 36px;
+    padding: 0 6px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-ad-price {
+        animation: none;
+    }
+}
+
+/* CARRUSEL DE PRODUCTOS */
+
+.vr-product-carousel {
+    position: relative;
+    height: 240px;
+    margin-top: 18px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: var(--ad-dark);
+    border: 1px solid var(--ad-border);
+}
+
+.vr-product-carousel img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 0;
+    transform: scale(.96);
+    transition: opacity .35s ease, transform .35s ease;
+}
+
+.vr-product-carousel img.vr-product-visible {
+    opacity: 1;
+    transform: scale(1);
+}
+
+.vr-product-carousel-compact {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 52%;
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    mask-image: linear-gradient(90deg, transparent, #000 22%);
+}
+
+.vr-ad-gold .vr-ad-backdrop {
+    animation: vrAdZoom 6s ease-in-out infinite alternate;
+}
+
+.vr-ad-large-poster {
+    animation: vrPosterGlow 3s ease-in-out infinite;
+}
+
+@keyframes vrPosterGlow {
+    0%, 100% {
+        box-shadow: 0 4px 12px var(--ad-glow);
+    }
+    50% {
+        box-shadow: 0 4px 24px var(--ad-glow);
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-product-carousel img {
+        transition: none;
+    }
+    .vr-ad-large-poster {
+        animation: none;
+    }
+}
+
+/* MODELOS COLUMBIA */
+
+.vr-columbia-models {
+    position: relative;
+    height: 260px;
+    margin-top: 18px;
+    overflow: hidden;
+    border-radius: 14px;
+    background: #382009;
+}
+
+.vr-columbia-model {
+    position: absolute;
+    inset: 0;
+    background-repeat: no-repeat;
+    background-size: auto 110%;
+    opacity: 0;
+    animation: vrColumbiaChange 6s infinite;
+}
+
+.vr-columbia-model-0 {
+    background-position: 0% center;
+}
+
+.vr-columbia-model-1 {
+    background-position: 20% center;
+    animation-delay: 2s;
+}
+
+.vr-columbia-model-2 {
+    background-position: 40% center;
+    animation-delay: 4s;
+}
+
+.vr-columbia-compact {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 48%;
+    height: 100%;
+    margin: 0;
+    border-radius: 0;
+    mask-image: linear-gradient(90deg, transparent, #000 25%);
+}
+
+.vr-columbia-compact .vr-columbia-model {
+    background-size: auto 150%;
+}
+
+@keyframes vrColumbiaChange {
+    0%, 29% { opacity: 1; }
+    33.33%, 100% { opacity: 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-columbia-model {
+        animation: none;
+    }
+    .vr-columbia-model-0 {
+        opacity: 1;
+    }
+}
+
+/* PRODUCTOS EN PRIMER PLANO */
+
+.vr-ad-banner.vr-ad-product {
+    height: 85px;
+    min-height: 85px;
+    max-height: 85px;
+}
+
+.vr-ad-banner.vr-ad-product.vr-ad-red {
+    background: linear-gradient(110deg, #410b13, #170408);
+}
+
+.vr-ad-banner.vr-ad-product.vr-ad-gold {
+    background: linear-gradient(110deg, #694017, #281507);
+}
+
+.vr-ad-banner.vr-ad-product.vr-ad-water {
+    background: linear-gradient(110deg, #075367, #062536);
+}
+
+/* Eliminar fondos con textos duplicados */
+
+.vr-ad-product .vr-ad-backdrop,
+.vr-ad-product .vr-ad-shade,
+.vr-ad-product .vr-ad-shine {
+    display: none;
+}
+
+/* Fotografias grandes y sin oscurecimiento */
+
+.vr-ad-product .vr-product-carousel-compact,
+.vr-ad-product .vr-columbia-compact {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 50%;
+    height: 100%;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+    background: transparent;
+    mask-image: none;
+    -webkit-mask-image: none;
+    filter: none;
+}
+
+.vr-ad-product .vr-product-carousel-compact img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: none;
+    transform: none;
+    transition: none;
+    opacity: 0;
+}
+
+.vr-ad-product .vr-product-carousel-compact img.vr-product-visible {
+    opacity: 1;
+    transform: none;
+    animation: vrProductEntrance 0.25s ease-out;
+}
+
+@keyframes vrProductEntrance {
+    from { transform: scale(.92); }
+    to { transform: scale(1); }
+}
+
+/* Textos compactos y legibles */
+
+.vr-ad-product .vr-ad-banner-copy {
+    box-sizing: border-box;
+    width: 50%;
+    max-width: 50%;
+    padding: 3px 5px 3px 9px;
+    gap: 2px;
+    line-height: 1.05;
+}
+
+.vr-ad-product .vr-ad-banner-copy small {
+    font-size: 8px;
+    line-height: 10px;
+}
+
+.vr-ad-product .vr-ad-banner-copy strong {
+    font-size: clamp(11px, 3.6vw, 16px);
+    line-height: 1.05;
+    white-space: normal;
+}
+
+.vr-ad-product .vr-ad-price {
+    font-size: 15px;
+    line-height: 17px;
+    white-space: nowrap;
+}
+
+.vr-ad-product .vr-ad-rotating {
+    font-size: 9px;
+    line-height: 11px;
+    height: 12px;
+    min-height: 12px;
+}
+
+.vr-ad-product .vr-ad-phrase {
+    font-size: 9px;
+    line-height: 11px;
+}
+
+.vr-ad-product .vr-ad-arrow {
+    z-index: 5;
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-ad-product .vr-product-carousel-compact img.vr-product-visible {
+        animation: none;
+    }
+}
+
+/* ENCUADRE FINAL DE PUBLICIDADES */
+
+.vr-ad-banner.vr-ad-purple {
+    background: linear-gradient(110deg, #451477, #210b40);
+}
+
+.vr-ad-banner.vr-ad-green {
+    background: linear-gradient(110deg, #075b36, #032c20);
+}
+
+/* COLUMBIA: MODELOS EN PRIMER PLANO */
+
+.vr-ad-product .vr-columbia-compact {
+    overflow: hidden;
+    background: #382009;
+}
+
+.vr-columbia-compact .vr-columbia-model {
+    background-size: auto 125%;
+    background-repeat: no-repeat;
+    animation: vrColumbiaFinal 6s linear infinite;
+}
+
+.vr-columbia-compact .vr-columbia-model-0 {
+    background-position: 0% 35%;
+    animation-delay: 0s;
+}
+
+.vr-columbia-compact .vr-columbia-model-1 {
+    background-position: 26% 35%;
+    animation-delay: -4s;
+}
+
+.vr-columbia-compact .vr-columbia-model-2 {
+    background-position: 48% 35%;
+    animation-delay: -2s;
+}
+
+@keyframes vrColumbiaFinal {
+    0%, 33.32% { opacity: 1; }
+    33.33%, 100% { opacity: 0; }
+}
+
+/* DESTELLO DORADO */
+
+.vr-columbia-compact::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 4;
+    background: linear-gradient(
+        115deg,
+        transparent 30%,
+        #ffd36b45 50%,
+        transparent 70%
+    );
+    animation: vrColumbiaGold 2s ease-in-out infinite;
+}
+
+@keyframes vrColumbiaGold {
+    0%, 20% {
+        transform: translateX(-110%);
+        opacity: 0;
+    }
+    40% {
+        opacity: 1;
+    }
+    75%, 100% {
+        transform: translateX(110%);
+        opacity: 0;
+    }
+}
+
+.vr-ad-banner.vr-ad-gold {
+    animation: vrColumbiaBorder 2s ease-in-out infinite;
+}
+
+@keyframes vrColumbiaBorder {
+    0%, 100% {
+        border-color: #ad772d;
+    }
+    50% {
+        border-color: #ffdc80;
+        box-shadow: 0 0 9px #e8a63d55;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .vr-columbia-compact .vr-columbia-model,
+    .vr-columbia-compact::after,
+    .vr-ad-banner.vr-ad-gold {
+        animation: none;
+    }
+
+    .vr-columbia-compact::after {
+        display: none;
+    }
+
+    .vr-columbia-compact .vr-columbia-model-0 {
+        opacity: 1;
+    }
+}
+
+/* PUBLICIDADES AISLADAS: UNA SOLA IMAGEN */
+
+.vr-ad-banner.vr-ad-product {
+    isolation: isolate;
+    overflow: hidden;
+    height: 85px;
+    min-height: 85px;
+    max-height: 85px;
+}
+
+.vr-ad-compact-frame {
+    position: absolute;
+    inset: 0 0 0 auto;
+    width: 50%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--ad-dark, #06172c);
+    z-index: 1;
+    pointer-events: none;
+}
+
+.vr-ad-single-photo {
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+    background: var(--ad-dark, #06172c);
+}
+
+.vr-ad-single-photo img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    opacity: 1;
+    filter: none;
+    transform: none;
+    animation: none;
+    transition: none;
+}
+
+.vr-ad-product .vr-ad-banner-copy {
+    position: relative;
+    z-index: 2;
+    width: 50%;
+    max-width: 50%;
+    min-width: 0;
+    height: 100%;
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 1px;
+    padding: 3px 5px 3px 8px;
+}
+
+.vr-ad-product .vr-ad-banner-copy small {
+    font-size: 8px;
+    line-height: 10px;
+    letter-spacing: 0;
+}
+
+.vr-ad-product .vr-ad-banner-copy strong {
+    font-size: 13px;
+    line-height: 14px;
+    white-space: normal;
+    animation: none;
+}
+
+.vr-ad-product .vr-ad-price {
+    font-size: 14px;
+    line-height: 16px;
+}
+
+.vr-ad-product .vr-ad-rotating {
+    min-width: 0;
+    width: 100%;
+    height: 12px;
+    min-height: 12px;
+    flex-shrink: 0;
+}
+
+.vr-ad-product .vr-ad-phrase {
+    font-size: 9px;
+    line-height: 11px;
+}
+
+.vr-ad-product .vr-ad-arrow {
+    position: absolute;
+    right: 5px;
+    top: 50%;
+    margin: -10px 0 0;
+    width: 20px;
+    height: 20px;
+    font-size: 22px;
+    z-index: 3;
+}

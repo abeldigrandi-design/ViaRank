@@ -1,5 +1,7 @@
+import { sincronizarHealthConnect } from "./healthConnectSync";
 import { useEffect, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
+import { checkViaRankUpdate, openViaRankGooglePlay, type ViaRankUpdateStatus } from "./services/viarankUpdate";
 import SportPage from "./pages/SportPage";
 import GroupPage from "./pages/GroupPage";
 import SuperAdminPage from "./pages/SuperAdminPage";
@@ -101,7 +103,12 @@ type GroupRankingResponse = {
   group: {
     id: string;
     name: string;
+  description?: string | null;
+  imageUrl?: string | null;
+  coverImageUrl?: string | null;
     sport: string;
+    canCreateEvents?: boolean;
+    canManageVar?: boolean;
     joinCode: string;
   visibility: "PUBLIC" | "PRIVATE";
   isMember?: boolean;
@@ -122,6 +129,7 @@ type GroupMemberItem = {
   membershipId: string;
   joinedAt: string;
   canCreateEvents: boolean;
+  isGroupAdmin: boolean;
 
   user: {
     id: string;
@@ -142,6 +150,41 @@ function App() {
   const navigate = useNavigate();
   const location = useLocation();
   const internalReturn = Boolean(location.state?.internalReturn && location.state?.user);
+  const publicidadReturnGroup = useRef<string | null>(
+    location.state?.internalReturn
+      ? location.state?.returnGroupId ?? null
+      : null
+  );
+  /* VIARANK_UPDATE_INDICATOR */
+  const [updateStatus, setUpdateStatus] = useState<ViaRankUpdateStatus>("current");
+  const [updateNoticeOpen, setUpdateNoticeOpen] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+
+    const check = async () => {
+      const status = await checkViaRankUpdate();
+      if (active) {
+        setUpdateStatus(status);
+        if (status === "current") setUpdateNoticeOpen(false);
+      }
+    };
+
+    void check();
+
+    const handleResume = () => {
+      if (document.visibilityState === "visible") void check();
+    };
+
+    document.addEventListener("visibilitychange", handleResume);
+    window.addEventListener("focus", handleResume);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", handleResume);
+      window.removeEventListener("focus", handleResume);
+    };
+  }, []);
   const [connected, setConnected] = useState(false);
   const [user, setUser] = useState<any>(() => internalReturn ? location.state.user : null);
   const [sessionRestoring, setSessionRestoring] = useState(() => !internalReturn);
@@ -151,13 +194,13 @@ const [emailAddress, setEmailAddress] = useState("");
 const [emailSex, setEmailSex] = useState<"MALE" | "FEMALE" | "">("");
 const [emailPin, setEmailPin] = useState("");
 const [emailPinConfirm, setEmailPinConfirm] = useState("");
+const [termsAccepted, setTermsAccepted] = useState(false);
+const [showTerms, setShowTerms] = useState(false);
 const [emailCode, setEmailCode] = useState("");
 const [emailStep, setEmailStep] = useState<"request" | "verify">("request");
 const [emailMode, setEmailMode] = useState<"register" | "login">("register");
 const [authScreen, setAuthScreen] = useState<"welcome" | "register" | "login">("welcome");
 const [emailLoading, setEmailLoading] = useState(false);
-const [termsAccepted, setTermsAccepted] = useState(false);
-const [showTerms, setShowTerms] = useState(false);
 const [emailMessage, setEmailMessage] = useState("");
   const [isMobile, setIsMobile] = useState(window.innerWidth <= 768);
   useEffect(() => {
@@ -190,11 +233,11 @@ function canManageGroup(
     RankingAthlete[]
   >([]);
 
-  const [sport, setSport] = useState("");
+  const [sport, setSport] = useState<string>(() => internalReturn ? location.state?.returnSport ?? "" : "");
   const [sportPage, setSportPage] = useState<string | null>(() => internalReturn ? location.state?.returnSport ?? null : null);
   const [showSuperAdmin, setShowSuperAdmin] = useState(false);
   const [myActivityBySport, setMyActivityBySport] = useState<Record<string, RankingAthlete>>({});
-  const [period, setPeriod] = useState("month");
+  const [period, setPeriod] = useState<string>(() => location.state?.internalReturn && location.state?.returnGroupId ? location.state?.returnPeriod ?? "month" : "month");
   const [menuOpen, setMenuOpen] = useState(false);
 
   const [, setLoading] = useState(true);
@@ -207,6 +250,9 @@ const [groups, setGroups] = useState<
 const [groupsLoading, setGroupsLoading] =
   useState(false);
 const groupsRequestId = useRef(0);
+const groupRankingRequestId = useRef(0);
+const invitationProcessingRef = useRef(false);
+const [openingGroupId, setOpeningGroupId] = useState<string | null>(null);
 
 const [groupSportFilter, setGroupSportFilter] =
   useState("");
@@ -231,7 +277,7 @@ const [activityHistoryAthlete, setActivityHistoryAthlete] =
 const [groupRankingLoading, setGroupRankingLoading] =
   useState(false);
 const [groupSexFilter, setGroupSexFilter] =
-  useState("");
+  useState(() => location.state?.internalReturn && location.state?.returnGroupId ? location.state?.returnSexFilter ?? ("") : (""));
 const [newGroupName, setNewGroupName] =
   useState("");
 
@@ -245,6 +291,23 @@ const [creatingGroup, setCreatingGroup] =
   useState(false);
 const [showCreateGroup, setShowCreateGroup] =
   useState(false);
+
+useEffect(() => {
+  const url = new URL(window.location.href);
+
+  if (url.searchParams.get("vrCrearGrupoPublicidad") !== "1") {
+    return;
+  }
+
+  setShowCreateGroup(true);
+  url.searchParams.delete("vrCrearGrupoPublicidad");
+
+  window.history.replaceState(
+    window.history.state,
+    "",
+    url.pathname + url.search + url.hash
+  );
+}, []);
 const [adminGroup, setAdminGroup] =
   useState<SportGroup | null>(null);
 
@@ -385,6 +448,33 @@ async function restoreSession() {
   restoreSession();
 }, []);
 
+useEffect(() => {
+  if (sessionRestoring || !user?.id) {
+    return;
+  }
+
+  const sincronizar = () => {
+    if (document.visibilityState !== "visible") return;
+
+    void sincronizarHealthConnect(user.id).then(resultado => {
+      if (resultado) {
+        console.log("Health Connect: sincronizacion", resultado);
+      }
+    });
+  };
+
+  const temporizador = window.setTimeout(sincronizar, 3000);
+
+  document.addEventListener("visibilitychange", sincronizar);
+
+  return () => {
+    window.clearTimeout(temporizador);
+    document.removeEventListener("visibilitychange", sincronizar);
+  };
+
+}, [sessionRestoring, user?.id]);
+
+
   /* =====================================================
      CARGAR RANKING
   ===================================================== */
@@ -471,10 +561,117 @@ useEffect(() => {
 
 
 useEffect(() => {
+  if (sessionRestoring || !user?.id) return;
+
+  const groupId = sessionStorage.getItem("viarank_invitation_group_id");
+  const eventId = sessionStorage.getItem("viarank_invitation_event_id");
+
+  if (!groupId) return;
+
+  let cancelado = false;
+
+  const abrirInvitacion = async () => {
+    if (invitationProcessingRef.current) return;
+
+    const token = localStorage.getItem("viarank_auth_token");
+    if (!token) return;
+
+    invitationProcessingRef.current = true;
+    const codigo = sessionStorage.getItem("viarank_invitation_join_code");
+
+    if (!eventId && !codigo?.trim()) {
+      invitationProcessingRef.current = false;
+      return;
+    }
+
+    if (!eventId && !window.confirm("¿Querés sumarte al grupo al que te invitaron?")) {
+      sessionStorage.removeItem("viarank_invitation_group_id");
+      sessionStorage.removeItem("viarank_invitation_join_code");
+      invitationProcessingRef.current = false;
+      return;
+    }
+
+    try {
+      if (codigo?.trim()) {
+        const respuestaIngreso = await fetch(
+          `${API_URL}/api/groups/join`,
+          {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              userId: user.id,
+              joinCode: codigo.trim().toUpperCase(),
+              expectedGroupId: groupId,
+            }),
+          }
+        );
+
+        if (cancelado) return;
+
+        if (!respuestaIngreso.ok) {
+          throw new Error("No se pudo validar el código de invitación");
+        }
+
+        await loadGroups();
+      } else {
+        const respuestaRanking = await fetch(
+          `${API_URL}/api/groups/${encodeURIComponent(groupId)}/ranking`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+          }
+        );
+
+        if (cancelado) return;
+
+        if (!respuestaRanking.ok) {
+          throw new Error("No se pudo acceder al grupo invitado");
+        }
+      }
+      if (cancelado) return;
+
+      const grupoAbierto = await loadGroupRanking(groupId);
+
+      if (cancelado) return;
+
+      if (!grupoAbierto) {
+        throw new Error("No se pudo abrir el grupo de la invitación");
+      }
+
+      sessionStorage.removeItem("viarank_invitation_join_code");
+    } catch (error) {
+      if (cancelado) return;
+      console.error("Error abriendo invitación:", error);
+      alert("No se pudo abrir la invitación. Verificá que sea válida.");
+    } finally {
+      invitationProcessingRef.current = false;
+    }
+  };
+
+  void abrirInvitacion();
+
+  return () => {
+    cancelado = true;
+  };
+}, [sessionRestoring, user?.id]);
+useEffect(() => {
   if (selectedGroup) {
     loadGroupRanking(selectedGroup.id);
   }
 }, [period, groupSexFilter]);
+
+useEffect(() => {
+  if (sessionRestoring || !user?.id) return;
+
+  const groupId = publicidadReturnGroup.current;
+  if (!groupId) return;
+
+  publicidadReturnGroup.current = null;
+  setOpeningGroupId(groupId);
+  void loadGroupRanking(groupId);
+}, [sessionRestoring, user?.id]);
   /* =====================================================
      ESTADO STRAVA
   ===================================================== */
@@ -525,15 +722,15 @@ setUser(data.user || null);
     setEmailMessage("");
 
     if (emailMode === "register") {
+      if (!termsAccepted) {
+        setEmailMessage("Debés aceptar los Términos y Condiciones para crear tu cuenta.");
+        return;
+      }
       const firstName = emailFirstName.trim();
       const lastName = emailLastName.trim();
       const email = emailAddress.trim().toLowerCase();
       const pin = emailPin.trim();
       const pinConfirm = emailPinConfirm.trim();
-      if (!termsAccepted) {
-        setEmailMessage("Deb├®s aceptar los T├®rminos y Condiciones para crear tu cuenta.");
-        return;
-      }
 
       if (!firstName || !lastName || !email || !emailSex || !pin || !pinConfirm) {
         setEmailMessage(
@@ -591,6 +788,9 @@ setUser(data.user || null);
             email,
             sex: emailSex,
             pin,
+            termsAccepted,
+            isAdult: termsAccepted,
+            termsAcceptedVersion: "2026-10-30",
           }),
         }
       );
@@ -1160,6 +1360,12 @@ async function joinGroup() {
     );
   }
 }
+const historialPeriodoRef = useRef<{
+    period: string;
+    year: string;
+    month: string;
+  } | null>(null);
+
 async function loadActivityHistory(
   athlete: RankingAthlete
 ) {
@@ -1177,7 +1383,14 @@ async function loadActivityHistory(
       sport: selectedGroup.sport,
     });
 
-    const response = await fetch(
+    if (historialPeriodoRef.current) {
+      const h = historialPeriodoRef.current;
+      params.set("period", h.period);
+      params.set("year", h.year);
+      params.set("month", h.month);
+    }
+
+const response = await fetch(
       `${API_URL}/api/activities/history?${params.toString()}`,
       {
         headers: {
@@ -1211,6 +1424,39 @@ async function loadActivityHistory(
     setActivityHistoryLoading(false);
   }
 }
+async function resolveSpeedReview(
+  reviewId: string,
+  withdraw: boolean
+) {
+  if (!selectedGroup) {
+    throw new Error("No hay un grupo seleccionado.");
+  }
+
+  const response = await fetch(
+    `${API_URL}/api/groups/${selectedGroup.id}/activity-reviews/${reviewId}/resolve`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${localStorage.getItem("viarank_auth_token")}`
+      },
+      body: JSON.stringify({ withdraw })
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.error || "No se pudo resolver la alerta.");
+  }
+
+  await loadGroupRanking(selectedGroup.id);
+
+  if (activityHistoryAthlete) {
+    await loadActivityHistory(activityHistoryAthlete);
+  }
+}
+
 async function applyActivityPenalty(
   activityIds: string[],
   resolutionPairs: Array<{
@@ -1267,6 +1513,7 @@ async function applyActivityPenalty(
 async function loadGroupRanking(
   groupId: string
 ) {
+  const requestId = ++groupRankingRequestId.current;
   try {
     setGroupRankingLoading(true);
     setError("");
@@ -1314,14 +1561,24 @@ if (groupSexFilter) {
       );
     }
 
+    if (requestId !== groupRankingRequestId.current) return false;
+
     setSelectedGroup(
       data.group
     );
+    setOpeningGroupId(null);
+
+    if (sessionStorage.getItem("viarank_invitation_group_id") === groupId) {
+      sessionStorage.removeItem("viarank_invitation_group_id");
+    }
 
     setGroupRanking(
       data.ranking || []
     );
+    return true;
   } catch (err) {
+    if (requestId !== groupRankingRequestId.current) return false;
+    setOpeningGroupId(null);
     console.error(
       "Error cargando ranking del grupo:",
       err
@@ -1330,8 +1587,11 @@ if (groupSexFilter) {
     alert(
       "No se pudo cargar el ranking del grupo."
     );
+    return false;
   } finally {
-    setGroupRankingLoading(false);
+    if (requestId === groupRankingRequestId.current) {
+      setGroupRankingLoading(false);
+    }
   }
 }
 /* =====================================================
@@ -1541,6 +1801,39 @@ async function loadGroupMembers(
    QUITAR MIEMBRO DEL GRUPO
 ===================================================== */
 
+async function updateGroupAdminPermission(
+  groupId: string,
+  memberUserId: string,
+  isGroupAdmin: boolean
+): Promise<void> {
+  const response = await fetch(
+    `${API_URL}/api/groups/${encodeURIComponent(groupId)}/members/${encodeURIComponent(memberUserId)}/admin-permission`,
+    {
+      method: "PATCH",
+      headers: {
+        "Content-Type": "application/json",
+        Authorization: `Bearer ${localStorage.getItem("viarank_auth_token")}`,
+      },
+      body: JSON.stringify({ isGroupAdmin }),
+    }
+  );
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(
+      data.error || "No se pudo actualizar el administrador."
+    );
+  }
+
+  setGroupMembers((previous) =>
+    previous.map((member) =>
+      member.user.id === memberUserId
+        ? { ...member, isGroupAdmin }
+        : member
+    )
+  );
+}
 async function removeGroupMember(
   memberUserId: string,
   memberName: string
@@ -1754,49 +2047,120 @@ localStorage.removeItem(
   ===================================================== */
 
   if (sessionRestoring) {
-    return (
-      <div
-        style={{
-          ...styles.page,
-          minHeight: "100vh",
-          display: "flex",
-          flexDirection: "column",
-          alignItems: "center",
-          justifyContent: "center",
-          gap: "22px",
-        }}
-      >
-        <style>{`
-          @keyframes viarankSpin {
-            from { transform: rotate(0deg); }
-            to { transform: rotate(360deg); }
-          }
-        `}</style>
+    const deportesInicio = [
+      ["Ciclismo", sportCiclismo],
+      ["Carrera", sportCarrera],
+      ["Natación", sportNatacion],
+      ["Senderismo", sportSenderismo],
+      ["Caminata", sportCaminata],
+      ["Silla de ruedas", sportSillaRuedas],
+      ["Kayak", sportKayak],
+      ["Remo", sportRemo],
+      ["Vela", sportVela],
+      ["Windsurf", sportWindsurf],
+    ];
 
+    return (
+      <div style={{
+        ...styles.page,
+        minHeight: "100dvh",
+        padding: "20px 14px",
+        boxSizing: "border-box",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: "24px",
+      }}>
         <img
           src={viarankHeaderLogo}
           alt="ViaRank"
-          style={{ width: "220px", maxWidth: "72vw", height: "auto" }}
+          style={{ width: "min(290px, 75vw)", height: "auto" }}
         />
 
-        <div
-          style={{
-            width: "42px",
-            height: "42px",
-            borderRadius: "50%",
-            border: "4px solid rgba(56,189,248,0.22)",
-            borderTopColor: "#38bdf8",
-            animation: "viarankSpin 0.8s linear infinite",
-          }}
-        />
+        <div style={{
+          color: "#ffffff",
+          textAlign: "center",
+          fontSize: "clamp(24px, 5vw, 34px)",
+          fontWeight: 900,
+          lineHeight: 1.15,
+        }}>
+          Más que kilómetros,
+          <div style={{ color: "#ff4f00" }}>una comunidad</div>
+        </div>
 
-        <div style={{ color: "#ffffff", fontSize: "16px", fontWeight: 700 }}>
-          Iniciando ViaRank...
+        <div style={{
+          width: "100%",
+          maxWidth: "700px",
+          display: "flex",
+          gap: "9px",
+          overflowX: "auto",
+          padding: "8px 2px 14px",
+        }}>
+          {deportesInicio.map(([nombre, imagen]) => (
+            <div key={nombre} style={{
+              position: "relative",
+              width: "85px",
+              minWidth: "85px",
+              height: "115px",
+              borderRadius: "14px",
+              overflow: "hidden",
+              border: "2px solid rgba(255,255,255,0.65)",
+            }}>
+              <img
+                src={imagen}
+                alt={nombre}
+                style={{
+                  width: "100%",
+                  height: "100%",
+                  objectFit: "cover",
+                }}
+              />
+              <div style={{
+                position: "absolute",
+                inset: 0,
+                display: "flex",
+                alignItems: "flex-end",
+                justifyContent: "center",
+                padding: "7px 3px",
+                boxSizing: "border-box",
+                background: "linear-gradient(transparent 40%, rgba(0,0,0,0.85))",
+                color: "#ffffff",
+                fontSize: "11px",
+                fontWeight: 800,
+                textAlign: "center",
+              }}>
+                {nombre}
+              </div>
+            </div>
+          ))}
+        </div>
+
+        <style>{`
+          @keyframes vrInicioGiro {
+            to { transform: rotate(360deg); }
+          }
+        `}</style>
+        <div aria-hidden="true" style={{
+          width: "48px",
+          height: "48px",
+          border: "5px solid rgba(56,189,248,0.20)",
+          borderTopColor: "#38bdf8",
+          borderRadius: "50%",
+          animation: "vrInicioGiro 0.85s linear infinite",
+          flexShrink: 0,
+        }} />
+        <div role="status" style={{
+          color: "#7dd3fc",
+          fontSize: "14px",
+          fontWeight: 600,
+          textAlign: "center",
+        }}>
+          Preparando tu comunidad deportiva...
         </div>
       </div>
     );
   }
-
   if (!user) {
     return (
       <div
@@ -2110,6 +2474,80 @@ color: "#ffffff",
     />
   </>
 )}
+{emailMode === "register" && (
+  <div style={{
+    padding: "16px",
+    borderRadius: "14px",
+    border: "1px solid #38bdf8",
+    background: "#0b2949",
+    color: "#ffffff",
+    fontSize: "14px",
+    lineHeight: 1.5
+  }}>
+    <div style={{ fontWeight: 700, marginBottom: "8px" }}>
+      Términos y Condiciones de ViaRank
+    </div>
+
+    <button
+      type="button"
+      onClick={() => setShowTerms(!showTerms)}
+      style={{
+        background: "transparent",
+        border: "none",
+        color: "#7dd3fc",
+        textDecoration: "underline",
+        padding: 0,
+        cursor: "pointer",
+        fontWeight: 600
+      }}
+    >
+      {showTerms ? "Ocultar términos" : "Leer términos completos"}
+    </button>
+
+    {showTerms && (
+      <div style={{
+        marginTop: "12px",
+        padding: "12px",
+        maxHeight: "240px",
+        overflowY: "auto",
+        background: "#061c33",
+        borderRadius: "10px",
+        whiteSpace: "pre-line"
+      }}>
+        {"VIARANK — TÉRMINOS Y CONDICIONES DE USO\nVersión: 30 de octubre de 2026 (2026-10-30)\n\n1. ACEPTACIÓN\nAl crear una cuenta, el usuario declara ser mayor de 18 años, haber leído y aceptado estos Términos y Condiciones y haber tomado conocimiento de la Política de Privacidad. ViaRank registra la fecha, hora y versión de la aceptación.\n\n2. DESCRIPCIÓN DEL SERVICIO\nViaRank permite registrar actividades deportivas, consultar rankings, integrar fuentes externas, participar en grupos y gestionar eventos. Sus funcionalidades pueden cambiar por razones técnicas, operativas o de seguridad.\n\n3. REGISTRO Y SEGURIDAD\nEl usuario debe proporcionar información veraz y proteger su PIN. No está permitido suplantar identidades, crear cuentas fraudulentas ni utilizar datos ajenos sin autorización.\n\n4. ACTIVIDADES DEPORTIVAS\nLas actividades pueden registrarse mediante ViaRank o importarse desde servicios compatibles. Las mediciones de GPS, distancia, velocidad, tiempo y elevación pueden contener errores. ViaRank no garantiza su precisión absoluta.\n\n5. RANKINGS Y GRUPOS\nLos rankings muestran resultados según los datos disponibles, el deporte, el grupo y el período seleccionado. No constituyen certificaciones oficiales. Cada grupo puede establecer normas compatibles con las condiciones de ViaRank.\n\n6. INTEGRIDAD DEPORTIVA\nViaRank podrá detectar actividades duplicadas, superpuestas o inconsistentes. Una advertencia no implica necesariamente fraude. Podrán aplicarse medidas proporcionadas, considerando posibles errores técnicos y mecanismos de revisión.\n\n7. SALUD Y SEGURIDAD\nLa actividad deportiva implica riesgos. Cada participante debe evaluar su condición física, utilizar equipamiento adecuado, respetar las normas de seguridad y solicitar orientación profesional cuando corresponda. ViaRank no presta servicios médicos.\n\n8. EVENTOS ORGANIZADOS POR TERCEROS\nViaRank proporciona herramientas para publicar eventos y gestionar inscripciones. Salvo indicación expresa en contrario, no organiza, dirige ni supervisa presencialmente los eventos creados por terceros. El organizador debe comunicar las condiciones del evento y cada participante debe evaluar los riesgos.\n\n9. CONDICIONES PARTICULARES DE EVENTOS\nLos organizadores podrán establecer condiciones específicas compatibles con la legislación aplicable. Cuando se requiera una aceptación adicional, esta deberá presentarse separadamente. Aceptar estos términos generales no implica aceptar automáticamente las condiciones de todos los eventos.\n\n10. CLIMA E INFORMACIÓN EXTERNA\nLos pronósticos, mapas y otros datos externos son orientativos y pueden cambiar. Los estados de los eventos reflejan la información comunicada por sus responsables y no garantizan la seguridad de la actividad.\n\n11. SERVICIOS DE TERCEROS\nLas conexiones con Strava y otros servicios dependen de sus permisos, condiciones y disponibilidad. ViaRank no controla el funcionamiento permanente de esas plataformas.\n\n12. PRIVACIDAD Y DATOS PERSONALES\nViaRank trata información necesaria para gestionar cuentas, actividades, rankings, grupos y eventos. Algunas funciones pueden utilizar datos de ubicación y recorridos. Las finalidades, condiciones y derechos correspondientes se describen en la Política de Privacidad de ViaRank.\n\n13. VISIBILIDAD DE INFORMACIÓN\nLa información compartida dentro de un grupo puede ser visible para otros integrantes según los permisos disponibles. Los administradores deben utilizar los datos de los participantes únicamente para fines legítimos de gestión.\n\n14. CONDUCTAS PROHIBIDAS\nSe prohíben la falsificación deliberada de actividades, la manipulación fraudulenta de rankings, la suplantación de identidad, el acoso, la publicación de información engañosa, el acceso no autorizado y las conductas contrarias a la ley.\n\n15. MODERACIÓN Y SUSPENSIÓN\nAnte incumplimientos, ViaRank podrá adoptar medidas razonables y proporcionales, incluidas advertencias, restricciones, suspensión o eliminación de cuentas, respetando los derechos de los usuarios.\n\n16. DISPONIBILIDAD\nViaRank procurará mantener sus servicios operativos, pero pueden existir interrupciones por mantenimiento, fallas técnicas, conectividad o servicios externos.\n\n17. RESPONSABILIDAD\nViaRank ofrece herramientas digitales y no garantiza resultados deportivos, ausencia de lesiones, exactitud absoluta de mediciones ni seguridad de eventos de terceros. Ninguna disposición limita responsabilidades que legalmente no puedan excluirse ni derechos irrenunciables.\n\n18. MODIFICACIONES\nViaRank podrá actualizar estos términos. Cada versión tendrá una identificación y fecha. Ante cambios relevantes, podrá informar a los usuarios y solicitar una nueva aceptación cuando corresponda.\n\n19. BAJA DE CUENTA Y DERECHOS\nLos usuarios podrán solicitar la baja de su cuenta y ejercer sus derechos sobre los datos personales conforme a la legislación aplicable y la Política de Privacidad, considerando las obligaciones legales de conservación.\n\n20. LEGISLACIÓN APLICABLE\nEstos términos se interpretarán conforme a la legislación aplicable en la República Argentina, sin perjuicio de las normas imperativas de protección de usuarios y consumidores.\n\n21. CONTACTO\nLas consultas sobre los términos, el servicio y los derechos de los usuarios podrán realizarse mediante los canales oficiales de contacto publicados por ViaRank."}
+        <div style={{ marginTop: "14px" }}>
+          <a
+            href="/support"
+            target="_blank"
+            rel="noopener noreferrer"
+            style={{ color: "#7dd3fc", textDecoration: "underline" }}
+          >
+            Consultar Política de Privacidad
+          </a>
+        </div>
+      </div>
+    )}
+    <label style={{
+      display: "flex",
+      alignItems: "flex-start",
+      gap: "10px",
+      marginTop: "14px",
+      cursor: "pointer"
+    }}>
+      <input
+        type="checkbox"
+        checked={termsAccepted}
+        onChange={(e) => setTermsAccepted(e.target.checked)}
+        style={{ width: "20px", height: "20px", flexShrink: 0 }}
+      />
+      <span>
+        Declaro ser mayor de 18 años, haber leído y aceptado los Términos y
+        Condiciones de ViaRank y haber tomado conocimiento de su Política
+        de Privacidad.
+      </span>
+    </label>
+  </div>
+)}
 {emailMode === "login" && (
   <div
     style={{
@@ -2165,81 +2603,6 @@ color: "#ffffff",
     </button>
   </div>
 )}
-{emailMode === "register" && (
-  <div style={{
-    padding: "16px",
-    borderRadius: "14px",
-    border: "1px solid #38bdf8",
-    background: "#0b2949",
-    color: "#ffffff",
-    fontSize: "14px",
-    lineHeight: 1.5
-  }}>
-    <div style={{ fontWeight: 700, marginBottom: "8px" }}>
-      T├®rminos y Condiciones de ViaRank
-    </div>
-
-    <button
-      type="button"
-      onClick={() => setShowTerms(!showTerms)}
-      style={{
-        background: "transparent",
-        border: "none",
-        color: "#7dd3fc",
-        textDecoration: "underline",
-        padding: 0,
-        cursor: "pointer",
-        fontWeight: 600
-      }}
-    >
-      {showTerms ? "Ocultar t├®rminos" : "Leer t├®rminos completos"}
-    </button>
-
-    {showTerms && (
-      <div style={{
-        marginTop: "12px",
-        padding: "12px",
-        maxHeight: "240px",
-        overflowY: "auto",
-        background: "#061c33",
-        borderRadius: "10px",
-        whiteSpace: "pre-line"
-      }}>
-        {"VIARANK ÔÇö T├ëRMINOS Y CONDICIONES DE USO\nVersi├│n: 30 de octubre de 2026 (2026-10-30)\n\n1. ACEPTACI├ôN\nAl crear una cuenta, el usuario declara ser mayor de 18 a├▒os, haber le├¡do y aceptado estos T├®rminos y Condiciones y haber tomado conocimiento de la Pol├¡tica de Privacidad. ViaRank registra la fecha, hora y versi├│n de la aceptaci├│n.\n\n2. DESCRIPCI├ôN DEL SERVICIO\nViaRank permite registrar actividades deportivas, consultar rankings, integrar fuentes externas, participar en grupos y gestionar eventos. Sus funcionalidades pueden cambiar por razones t├®cnicas, operativas o de seguridad.\n\n3. REGISTRO Y SEGURIDAD\nEl usuario debe proporcionar informaci├│n veraz y proteger su PIN. No est├í permitido suplantar identidades, crear cuentas fraudulentas ni utilizar datos ajenos sin autorizaci├│n.\n\n4. ACTIVIDADES DEPORTIVAS\nLas actividades pueden registrarse mediante ViaRank o importarse desde servicios compatibles. Las mediciones de GPS, distancia, velocidad, tiempo y elevaci├│n pueden contener errores. ViaRank no garantiza su precisi├│n absoluta.\n\n5. RANKINGS Y GRUPOS\nLos rankings muestran resultados seg├║n los datos disponibles, el deporte, el grupo y el per├¡odo seleccionado. No constituyen certificaciones oficiales. Cada grupo puede establecer normas compatibles con las condiciones de ViaRank.\n\n6. INTEGRIDAD DEPORTIVA\nViaRank podr├í detectar actividades duplicadas, superpuestas o inconsistentes. Una advertencia no implica necesariamente fraude. Podr├ín aplicarse medidas proporcionadas, considerando posibles errores t├®cnicos y mecanismos de revisi├│n.\n\n7. SALUD Y SEGURIDAD\nLa actividad deportiva implica riesgos. Cada participante debe evaluar su condici├│n f├¡sica, utilizar equipamiento adecuado, respetar las normas de seguridad y solicitar orientaci├│n profesional cuando corresponda. ViaRank no presta servicios m├®dicos.\n\n8. EVENTOS ORGANIZADOS POR TERCEROS\nViaRank proporciona herramientas para publicar eventos y gestionar inscripciones. Salvo indicaci├│n expresa en contrario, no organiza, dirige ni supervisa presencialmente los eventos creados por terceros. El organizador debe comunicar las condiciones del evento y cada participante debe evaluar los riesgos.\n\n9. CONDICIONES PARTICULARES DE EVENTOS\nLos organizadores podr├ín establecer condiciones espec├¡ficas compatibles con la legislaci├│n aplicable. Cuando se requiera una aceptaci├│n adicional, esta deber├í presentarse separadamente. Aceptar estos t├®rminos generales no implica aceptar autom├íticamente las condiciones de todos los eventos.\n\n10. CLIMA E INFORMACI├ôN EXTERNA\nLos pron├│sticos, mapas y otros datos externos son orientativos y pueden cambiar. Los estados de los eventos reflejan la informaci├│n comunicada por sus responsables y no garantizan la seguridad de la actividad.\n\n11. SERVICIOS DE TERCEROS\nLas conexiones con Strava y otros servicios dependen de sus permisos, condiciones y disponibilidad. ViaRank no controla el funcionamiento permanente de esas plataformas.\n\n12. PRIVACIDAD Y DATOS PERSONALES\nViaRank trata informaci├│n necesaria para gestionar cuentas, actividades, rankings, grupos y eventos. Algunas funciones pueden utilizar datos de ubicaci├│n y recorridos. Las finalidades, condiciones y derechos correspondientes se describen en la Pol├¡tica de Privacidad de ViaRank.\n\n13. VISIBILIDAD DE INFORMACI├ôN\nLa informaci├│n compartida dentro de un grupo puede ser visible para otros integrantes seg├║n los permisos disponibles. Los administradores deben utilizar los datos de los participantes ├║nicamente para fines leg├¡timos de gesti├│n.\n\n14. CONDUCTAS PROHIBIDAS\nSe proh├¡ben la falsificaci├│n deliberada de actividades, la manipulaci├│n fraudulenta de rankings, la suplantaci├│n de identidad, el acoso, la publicaci├│n de informaci├│n enga├▒osa, el acceso no autorizado y las conductas contrarias a la ley.\n\n15. MODERACI├ôN Y SUSPENSI├ôN\nAnte incumplimientos, ViaRank podr├í adoptar medidas razonables y proporcionales, incluidas advertencias, restricciones, suspensi├│n o eliminaci├│n de cuentas, respetando los derechos de los usuarios.\n\n16. DISPONIBILIDAD\nViaRank procurar├í mantener sus servicios operativos, pero pueden existir interrupciones por mantenimiento, fallas t├®cnicas, conectividad o servicios externos.\n\n17. RESPONSABILIDAD\nViaRank ofrece herramientas digitales y no garantiza resultados deportivos, ausencia de lesiones, exactitud absoluta de mediciones ni seguridad de eventos de terceros. Ninguna disposici├│n limita responsabilidades que legalmente no puedan excluirse ni derechos irrenunciables.\n\n18. MODIFICACIONES\nViaRank podr├í actualizar estos t├®rminos. Cada versi├│n tendr├í una identificaci├│n y fecha. Ante cambios relevantes, podr├í informar a los usuarios y solicitar una nueva aceptaci├│n cuando corresponda.\n\n19. BAJA DE CUENTA Y DERECHOS\nLos usuarios podr├ín solicitar la baja de su cuenta y ejercer sus derechos sobre los datos personales conforme a la legislaci├│n aplicable y la Pol├¡tica de Privacidad, considerando las obligaciones legales de conservaci├│n.\n\n20. LEGISLACI├ôN APLICABLE\nEstos t├®rminos se interpretar├ín conforme a la legislaci├│n aplicable en la Rep├║blica Argentina, sin perjuicio de las normas imperativas de protecci├│n de usuarios y consumidores.\n\n21. CONTACTO\nLas consultas sobre los t├®rminos, el servicio y los derechos de los usuarios podr├ín realizarse mediante los canales oficiales de contacto publicados por ViaRank."}
-        <div style={{ marginTop: "14px" }}>
-          <a
-            href="/support"
-            target="_blank"
-            rel="noopener noreferrer"
-            style={{ color: "#7dd3fc", textDecoration: "underline" }}
-          >
-            Consultar Pol├¡tica de Privacidad
-          </a>
-        </div>
-      </div>
-    )}
-    <label style={{
-      display: "flex",
-      alignItems: "flex-start",
-      gap: "10px",
-      marginTop: "14px",
-      cursor: "pointer"
-    }}>
-      <input
-        type="checkbox"
-        checked={termsAccepted}
-        onChange={(e) => setTermsAccepted(e.target.checked)}
-        style={{ width: "20px", height: "20px", flexShrink: 0 }}
-      />
-      <span>
-        Declaro ser mayor de 18 a├▒os, haber le├¡do y aceptado los T├®rminos y
-        Condiciones de ViaRank y haber tomado conocimiento de su Pol├¡tica
-        de Privacidad.
-      </span>
-    </label>
-  </div>
-)}
-
               <button
                 
                 onClick={emailMode === "register" ? requestEmailCode : loginWithPin}
@@ -2357,6 +2720,10 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
       estimatedReturn: string;
       plannedSpeed: string;
       rules: string;
+      weatherLatitude?: number | null;
+      weatherLongitude?: number | null;
+      details?: Record<string, unknown> | null;
+      status?: string;
     }
   ) {
     const response = await fetch(
@@ -2379,7 +2746,40 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
 
     return data.event;
   }
-  if (showSuperAdmin && (isSuperAdmin || groups.some((group) => group.administrator.id === user?.id))) {
+  async function updateGroupProfile(
+    groupId: string,
+    profile: { description: string | null; imageUrl: string | null; coverImageUrl: string | null }
+  ): Promise<void> {
+    const response = await fetch(
+      `${API_URL}/api/groups/${encodeURIComponent(groupId)}`,
+      {
+        method: "PATCH",
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${localStorage.getItem("viarank_auth_token")}`,
+        },
+        body: JSON.stringify(profile),
+      }
+    );
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.error || "No se pudo actualizar el perfil del grupo");
+    }
+
+    setSelectedGroup((previous) =>
+      previous?.id === groupId
+        ? {
+            ...previous,
+            description: data.group.description,
+            imageUrl: data.group.imageUrl,
+            coverImageUrl: data.group.coverImageUrl,
+          }
+        : previous
+    );
+  }
+  if (showSuperAdmin && isSuperAdmin) {
     return (
       <SuperAdminPage
         onBack={() => setShowSuperAdmin(false)}
@@ -2395,6 +2795,52 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
       />
     );
   }
+  if (openingGroupId && !selectedGroup) {
+    return (
+      <div style={{
+        minHeight: "100vh",
+        background: "linear-gradient(160deg, #06182d, #103a63)",
+        color: "#eaf5ff",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 18,
+        textAlign: "center",
+        padding: 24
+      }}>
+        <div style={{ fontSize: 25, fontWeight: 900, color: "#ff8a00" }}>
+          ViaRank
+        </div>
+        <div style={{ fontSize: 18, fontWeight: 700 }}>
+          Abriendo grupo...
+        </div>
+        <div style={{ fontSize: 13, color: "#9bc9e9" }}>
+          Cargando ranking y permisos
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            groupRankingRequestId.current++;
+            setOpeningGroupId(null);
+            setGroupRankingLoading(false);
+          }}
+          style={{
+            padding: "10px 22px",
+            borderRadius: 10,
+            border: "1px solid #278bd3",
+            background: "#103e6c",
+            color: "#fff",
+            fontWeight: 700,
+            cursor: "pointer"
+          }}
+        >
+          Volver
+        </button>
+      </div>
+    );
+  }
+
   if (selectedGroup) {
     return (
       <GroupPage
@@ -2407,14 +2853,30 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
         activityHistory={activityHistory}
         activityHistoryLoading={activityHistoryLoading}
         activityHistoryAthlete={activityHistoryAthlete}
-        canApplyPenalty={user?.role === "SUPER_ADMIN" || selectedGroup.administrator.id === user?.id}
+        canApplyPenalty={user?.role === "SUPER_ADMIN" || selectedGroup.administrator.id === user?.id || selectedGroup.canManageVar === true}
         onApplyPenalty={applyActivityPenalty}
+     onResolveSpeedReview={resolveSpeedReview}
+        canCreateEvents={selectedGroup.canCreateEvents === true}
+        isSuperAdmin={isSuperAdmin}
+        currentUserId={user?.id ?? null}
+        apiUrl={API_URL}
+        invitationEventId={sessionStorage.getItem("viarank_invitation_event_id")}
+        onUpdateGroupProfile={updateGroupProfile}
+        onUpdateGroupAdminPermission={updateGroupAdminPermission}
         onCreateEvent={createGroupEvent}
         onPeriodChange={setPeriod}
         onSexFilterChange={setGroupSexFilter}
         onBack={() => {
+          groupRankingRequestId.current++;
+          setOpeningGroupId(null);
+          setGroupRankingLoading(false);
           setSelectedGroup(null);
           setGroupRanking([]);
+        }}
+        onHistoryPeriodChange={(selection) => {
+          historialPeriodoRef.current = selection;
+          setActivityHistoryAthlete(null);
+          setActivityHistory([]);
         }}
         onOpenAthlete={(athlete) => {
           if (activityHistoryAthlete?.userId === athlete.userId) {
@@ -2457,10 +2919,7 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
           period={period}
           profilePicture={user?.profilePicture}
           user={user}
-          canAccessGroupAdmin={
-            isSuperAdmin ||
-            groups.some((group) => group.administrator.id === user?.id)
-          }
+          canAccessGroupAdmin={isSuperAdmin}
           isSuperAdmin={isSuperAdmin}
           onCreateGroup={() => {
             setSportPage(null);
@@ -2486,7 +2945,9 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
           }}
           onOpenGroup={(groupId) => {
             window.scrollTo(0, 0);
-            loadGroupRanking(groupId);
+            setOpeningGroupId(groupId);
+            setGroupRanking([]);
+            void loadGroupRanking(groupId);
           }}
         />
       );
@@ -2503,6 +2964,8 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
 
         <header
           style={{
+            position: "relative",
+            zIndex: 200,
             display: "flex",
             alignItems: "center",
             justifyContent: "space-between",
@@ -2576,22 +3039,133 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                   👤
                 </div>
               )}
-              <span style={{
-                position: "absolute",
-                right: "-1px",
-                bottom: "1px",
-                width: "11px",
-                height: "11px",
-                borderRadius: "50%",
-                background: "#19df66",
-                border: "2px solid #111827",
-              }} />
+               <style>{`
+                 @keyframes viarankUpdateBlink {
+                   0%, 49% { opacity: 1; }
+                   50%, 100% { opacity: 0; }
+                 }
+               `}</style>
+               <span style={{
+                 position: "absolute",
+                 right: "-1px",
+                 bottom: "1px",
+                 width: "11px",
+                 height: "11px",
+                 borderRadius: "50%",
+                 background: (updateStatus !== "current") ? "#ff3030" : "#19df66",
+                 border: "2px solid #111827",
+                 animation: (updateStatus !== "current")
+                   ? "viarankUpdateBlink 2s steps(1, end) infinite"
+                   : "none",
+               }} />
+               {updateStatus !== "current" && (
+                 <div
+                   style={{
+                     position: "absolute",
+                     right: "-16px",
+                     bottom: "0px",
+                     zIndex: 100,
+                   }}
+                   onMouseEnter={() => {
+                     if (window.matchMedia("(hover: hover)").matches) {
+                       setUpdateNoticeOpen(true);
+                     }
+                   }}
+                   onMouseLeave={() => setUpdateNoticeOpen(false)}
+                 >
+                   <button
+                     type="button"
+                     aria-label="Información sobre actualización disponible"
+                     onClick={() => setUpdateNoticeOpen((value) => !value)}
+                     style={{
+                       background: "transparent",
+                       border: "none",
+                       color: "#57d8ff",
+                       fontSize: "16px",
+                       fontWeight: 800,
+                       cursor: "pointer",
+                       padding: "10px",
+                     }}
+                   >
+                     ?
+                   </button>
+                   {updateNoticeOpen && (
+                     <div
+                       role="dialog"
+                       aria-label="Actualización disponible"
+                       style={{
+                         position: "absolute",
+                         top: "26px",
+                         right: "0",
+                         width: "250px",
+                         maxWidth: "calc(100vw - 24px)",
+                         background: "#102b4b",
+                         border: "1px solid #1594ff",
+                         borderRadius: "12px",
+                         padding: "14px",
+                         boxShadow: "0 8px 24px rgba(0,0,0,0.45)",
+                         color: "#ffffff",
+                         fontSize: "13px",
+                         lineHeight: 1.45,
+                         zIndex: 1000,
+                       }}
+                     >
+                       <strong style={{ color: "#57d8ff" }}>
+                         Actualización disponible
+                       </strong>
+                       <p style={{ margin: "8px 0 12px" }}>
+  {updateStatus === "available"
+    ? "Hay una nueva versión de ViaRank disponible en Google Play."
+    : "No pudimos comprobar si hay una actualización. Podés verificarlo en Google Play."}
+</p>
+                       <div style={{ display: "flex", gap: "8px" }}>
+                         <button
+                           type="button"
+                           onClick={() => {
+                             void openViaRankGooglePlay()
+                               .then(() => setUpdateNoticeOpen(false))
+                               .catch(() => {
+                                 window.alert("No se pudo abrir Google Play. Intentá nuevamente.");
+                               });
+                           }}
+                           style={{
+                             background: "#0877d9",
+                             color: "#fff",
+                             border: "none",
+                             borderRadius: "7px",
+                             padding: "7px 10px",
+                             cursor: "pointer",
+                             fontWeight: 700,
+                           }}
+                         >
+                           Actualizar
+                         </button>
+                         <button
+                           type="button"
+                           onClick={() => setUpdateNoticeOpen(false)}
+                           style={{
+                             background: "#29435d",
+                             color: "#fff",
+                             border: "none",
+                             borderRadius: "7px",
+                             padding: "7px 10px",
+                             cursor: "pointer",
+                           }}
+                         >
+                           Más tarde
+                         </button>
+                       </div>
+                     </div>
+                   )}
+                 </div>
+               )}
             </div>
             {/* MENU */}
             <div
               style={{
                 position: "relative",
                 flexShrink: 0,
+                transform: "translateX(20px)",
               }}
             >
               <button
@@ -2601,21 +3175,21 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                 style={{
                   position: "relative",
                   zIndex: 102,
-                  width: "48px",
-                  height: "48px",
-                  borderRadius: "14px",
-                  border: "1px solid rgba(255,255,255,0.12)",
-                  background: "rgba(255,255,255,0.08)",
-                  color: "white",
+                  width: "40px",
+                  height: "40px",
+                  borderRadius: "0px",
+                  border: "none",
+                  background: "transparent",
+                  color: "#20baff",
                   display: "flex",
                   alignItems: "center",
                   justifyContent: "center",
                   cursor: "pointer",
-                  fontSize: "24px",
+                  fontSize: "29px",
                   lineHeight: 1,
                 }}
               >
-                ☰
+                ⋮
               </button>
 
               {menuOpen && (
@@ -2633,11 +3207,11 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                     style={{
   position: "absolute",
   right: 0,
-  top: "58px",
-  width: "190px",
+  top: "46px",
+  width: "176px",
   background: "#071d38",
   borderRadius: "14px",
-  padding: "8px",
+  padding: "5px",
   boxShadow: "0 12px 30px rgba(0,0,0,0.35)",
   border: "1px solid #148cff",
   zIndex: 103,
@@ -2660,14 +3234,14 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       }}
                       style={{
                         width: "100%",
-                        marginTop: "6px",
-                        padding: "10px 12px",
+                        marginTop: "2px",
+                        padding: "7px 10px",
                         border: "none",
                         background: "transparent",
                         borderRadius: "9px",
                         textAlign: "left",
                         cursor: "pointer",
-                        fontSize: "14px",
+                        fontSize: "12px",
                         fontWeight: 700,
                         color: "#f8fafc",
                       }}
@@ -2679,7 +3253,7 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       style={{
                         height: "1px",
                         background: "rgba(20,140,255,0.35)",
-                        margin: "4px 8px",
+                        margin: "2px 7px",
                       }}
                     />
                   <button
@@ -2689,44 +3263,53 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
   }}
   style={{
     width: "100%",
-    padding: "10px 12px",
+    padding: "7px 10px",
     border: "none",
     background: "transparent",
     borderRadius: "9px",
     textAlign: "left",
     cursor: "pointer",
-    fontSize: "14px",
+    fontSize: "12px",
     fontWeight: 600,
     color: "#f8fafc",
   }}
 >
   ViaRank Viajes
 </button>
-
-<div style={{ height: "1px", background: "rgba(20,140,255,0.35)", margin: "4px 8px" }} />
-
-                 <button
-  onClick={() => {
-    setMenuOpen(false);
-    navigate("/registrar-actividad", { state: { user } });
-  }}
+<div
   style={{
-    width: "100%",
-    padding: "10px 12px",
-    border: "none",
-    background: "transparent",
-    borderRadius: "9px",
-    textAlign: "left",
-    cursor: "pointer",
-    fontSize: "14px",
-    fontWeight: 600,
-    color: "#f8fafc",
+    height: "1px",
+    background: "rgba(20,140,255,0.35)",
+    margin: "2px 7px",
   }}
->
-  Registrar actividad
-</button>
+/>
+{isSuperAdmin && (
+  <button
+    onClick={() => {
+      setMenuOpen(false);
+      void loadAdminGroups();
+      setShowSuperAdmin(true);
+    }}
+    style={{
+      width: "100%",
+      padding: "7px 10px",
+      border: "none",
+      background: "transparent",
+      borderRadius: "7px",
+      textAlign: "left",
+      cursor: "pointer",
+      fontSize: "12px",
+      fontWeight: 600,
+      color: "#f8fafc",
+    }}
+  >
+    Administración
+  </button>
+)}
 
-<div style={{ height: "1px", background: "rgba(20,140,255,0.35)", margin: "4px 8px" }} />
+<div style={{ height: "1px", background: "rgba(20,140,255,0.35)", margin: "2px 7px" }} />
+
+                 
                  <button
   onClick={() => {
     setMenuOpen(false);
@@ -2734,25 +3317,25 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
   }}
   style={{
     width: "100%",
-    padding: "10px 12px",
+    padding: "7px 10px",
     border: "none",
     background: "transparent",
     borderRadius: "9px",
     textAlign: "left",
     cursor: "pointer",
-    fontSize: "14px",
+    fontSize: "12px",
     fontWeight: 600,
     color: "#f8fafc",
   }}
 >
-  Validar actividad
+  Conectar dispositivo
 </button>
 
 <div
   style={{
     height: "1px",
     background: "rgba(20,140,255,0.35)",
-    margin: "4px 8px",
+    margin: "2px 7px",
   }}
 />
                     <button
@@ -2762,13 +3345,13 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       }}
                       style={{
                         width: "100%",
-                        padding: "10px 12px",
+                        padding: "7px 10px",
                         border: "none",
                         background: "transparent",
                         borderRadius: "9px",
                         textAlign: "left",
                         cursor: "pointer",
-                        fontSize: "14px",
+                        fontSize: "12px",
                         fontWeight: 600,
                         color: "#f8fafc",
                       }}
@@ -2780,7 +3363,7 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       style={{
                         height: "1px",
                         background: "rgba(20,140,255,0.35)",
-                        margin: "4px 8px",
+                        margin: "2px 7px",
                       }}
                     />
 
@@ -2791,13 +3374,13 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       }}
                       style={{
                         width: "100%",
-                        padding: "10px 12px",
+                        padding: "7px 10px",
                         border: "none",
                         background: "transparent",
                         borderRadius: "9px",
                         textAlign: "left",
                         cursor: "pointer",
-                        fontSize: "14px",
+                        fontSize: "12px",
                         fontWeight: 600,
                         color: "#f8fafc",
                       }}
@@ -2809,7 +3392,7 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       style={{
                         height: "1px",
                         background: "rgba(20,140,255,0.35)",
-                        margin: "4px 8px",
+                        margin: "2px 7px",
                       }}
                     />
 
@@ -2820,14 +3403,14 @@ disabled={emailLoading || (emailMode === "register" && !termsAccepted)}
                       }}
                       style={{
                         width: "100%",
-                        marginTop: "6px",
-                        padding: "10px 12px",
+                        marginTop: "2px",
+                        padding: "7px 10px",
                         border: "none",
                         background: "transparent",
                         borderRadius: "9px",
                         textAlign: "left",
                         cursor: "pointer",
-                        fontSize: "14px",
+                        fontSize: "12px",
                         fontWeight: 600,
                         color: "#f8fafc",
                       }}
@@ -3527,6 +4110,7 @@ const styles: {
 };
 
 export default App;
+
 
 
 

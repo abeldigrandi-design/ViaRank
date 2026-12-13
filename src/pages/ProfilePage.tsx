@@ -2,6 +2,20 @@ import { useEffect, useState, type CSSProperties } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import viarankHeaderLogo from "../assets/viarank-header-logo-clean.png";
 
+import { Capacitor, registerPlugin } from "@capacitor/core";
+
+type BatterySettings = {
+  enabled: boolean;
+  notifications: boolean;
+  motion: boolean;
+};
+
+const BatteryTracking = registerPlugin<{
+  getBatterySettings(): Promise<BatterySettings>;
+  setBatteryAlerts(options: { enabled: boolean }): Promise<void>;
+  openBatterySettings(): Promise<void>;
+}>("ActivityTracking");
+
 const API_URL = import.meta.env.VITE_API_URL;
 
 type ProfileData = {
@@ -51,6 +65,67 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [message, setMessage] = useState("");
+
+  const [battery, setBattery] =
+    useState<BatterySettings | null>(null);
+
+  const [batteryBusy, setBatteryBusy] = useState(false);
+
+  const [batteryError, setBatteryError] = useState("");
+
+  const nativeBattery = Capacitor.getPlatform() === "android";
+
+  useEffect(() => {
+    if (!nativeBattery) return;
+
+    let active = true;
+
+    const refresh = async () => {
+      try {
+        const settings = await BatteryTracking.getBatterySettings();
+        if (active) {
+          setBattery(settings);
+          setBatteryError("");
+        }
+      } catch {
+        if (active) {
+          setBatteryError("No se pudo consultar la configuracion.");
+        }
+      }
+    };
+
+    const visible = () => {
+      if (document.visibilityState === "visible") {
+        void refresh();
+      }
+    };
+
+    void refresh();
+
+    document.addEventListener("visibilitychange", visible);
+    window.addEventListener("focus", visible);
+
+    return () => {
+      active = false;
+      document.removeEventListener("visibilitychange", visible);
+      window.removeEventListener("focus", visible);
+    };
+  }, [nativeBattery]);
+
+  async function changeBatteryAlerts(enabled: boolean) {
+    setBatteryBusy(true);
+    setBatteryError("");
+
+    try {
+      await BatteryTracking.setBatteryAlerts({ enabled });
+      setBattery(await BatteryTracking.getBatterySettings());
+    } catch {
+      setBatteryError("No se pudo guardar la preferencia.");
+    } finally {
+      setBatteryBusy(false);
+    }
+  }
+
 
   useEffect(() => {
     async function loadProfile() {
@@ -309,7 +384,7 @@ export default function ProfilePage() {
           }}
         >
           <button
-            onClick={() => navigate("/", { state: { internalReturn: true, user: profile ? { ...location.state?.user, ...profile } : location.state?.user } })}
+            onClick={() => navigate("/", { state: { internalReturn: true, returnSport: location.state?.returnSport, user: profile ? { ...location.state?.user, ...profile } : location.state?.user } })}
             style={{
               justifySelf: "start",
               border: 0,
@@ -626,7 +701,184 @@ export default function ProfilePage() {
             </label>
           </div>
 
-          {message && (
+          {nativeBattery && (
+            <div style={{
+              marginTop: "22px",
+              padding: "14px",
+              border: "1px solid rgba(20,140,255,.45)",
+              borderRadius: "12px",
+              background: "#0a2947"
+            }}>
+              <h2 style={{ fontSize: "19px", margin: "0 0 10px" }}>
+                Ahorro de batería
+              </h2>
+
+              {battery && (
+                <>
+                  <label style={{
+                    display: "flex",
+                    alignItems: "center",
+                    gap: "9px",
+                    fontSize: "14px",
+                    fontWeight: 700
+                  }}>
+                    <input
+                      type="checkbox"
+                      checked={battery.enabled}
+                      disabled={batteryBusy}
+                      onChange={(e) =>
+                        void changeBatteryAlerts(e.target.checked)}
+                    />
+                    Activar avisos con silbato
+                  </label>
+<button
+  type="button"
+  title="Avisos con silbato"
+  aria-label="Ayuda: Avisos con silbato"
+  onClick={(e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.alert("Después de aproximadamente 3 minutos de inactividad confirmada, ViaRank activa la pausa por refrigerio. Al confirmar 60 segundos de movimiento sostenido, reanuda automáticamente el registro e incorpora el recorrido GPS válido de ese período. Si los avisos están activados, escucharás el mismo silbato en ambos casos y ante un posible traslado en vehículo. Los avisos no aplican sanciones.");
+  }}
+  style={{
+    marginLeft: "6px",
+    width: "20px",
+    height: "20px",
+    borderRadius: "50%",
+    border: "1px solid #4baef2",
+    background: "#125486",
+    color: "#fff",
+    fontSize: "12px",
+    fontWeight: 800,
+    cursor: "pointer",
+    flexShrink: 0,
+    padding: 0
+  }}
+>?</button>
+
+                  <p style={{ fontSize: "13px", color: "#bcd3e9" }}>
+                    Avisos por inactividad prolongada o posible
+                    traslado en un vehículo.
+                  </p>
+
+                  <div style={{ fontSize: "13px", lineHeight: 1.8 }}>
+                    Notificaciones: <button
+  type="button"
+  title="Notificaciones"
+  aria-label="Ayuda: Notificaciones"
+  onClick={(e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.alert("Este permiso permite recibir los avisos de ViaRank aunque estes utilizando otra aplicacion o tengas la pantalla apagada. El sonido depende tambien de la configuracion de Android.");
+  }}
+  style={{
+    marginLeft: "6px",
+    width: "20px",
+    height: "20px",
+    borderRadius: "50%",
+    border: "1px solid #4baef2",
+    background: "#125486",
+    color: "#fff",
+    fontSize: "12px",
+    fontWeight: 800,
+    cursor: "pointer",
+    flexShrink: 0,
+    padding: 0
+  }}
+>?</button>{" "}
+                    <strong style={{
+                      color: battery.notifications ? "#19df66" : "#ffc94a"
+                    }}>
+                      {battery.notifications ? "Permitidas" : "No permitidas"}
+                    </strong>
+                    <br />
+                    Reconocimiento de movimiento: <button
+  type="button"
+  title="Reconocimiento de movimiento"
+  aria-label="Ayuda: Reconocimiento de movimiento"
+  onClick={(e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.alert("Permite detectar posibles periodos de inactividad y traslados en vehiculos. Las detecciones pueden no ser exactas. No reemplaza al GPS ni modifica directamente tus kilometros.");
+  }}
+  style={{
+    marginLeft: "6px",
+    width: "20px",
+    height: "20px",
+    borderRadius: "50%",
+    border: "1px solid #4baef2",
+    background: "#125486",
+    color: "#fff",
+    fontSize: "12px",
+    fontWeight: 800,
+    cursor: "pointer",
+    flexShrink: 0,
+    padding: 0
+  }}
+>?</button>{" "}
+                    <strong style={{
+                      color: battery.motion ? "#19df66" : "#ffc94a"
+                    }}>
+                      {battery.motion ? "Permitido" : "No permitido"}
+                    </strong>
+                  </div>
+                </>
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  void BatteryTracking.openBatterySettings()
+                    .catch(() => setBatteryError(
+                      "No se pudo abrir la configuracion."));
+                }}
+                style={{
+                  width: "100%",
+                  marginTop: "12px",
+                  padding: "10px",
+                  borderRadius: "9px",
+                  border: "1px solid #148cff",
+                  background: "linear-gradient(#1765a0,#103c65)",
+                  color: "#fff",
+                  fontWeight: 800
+                }}
+              >
+                Configurar permisos
+              </button>
+<button
+  type="button"
+  title="Configurar permisos"
+  aria-label="Ayuda: Configurar permisos"
+  onClick={(e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    window.alert("Abre la configuracion de ViaRank en Android. Desde alli podes habilitar las notificaciones y el permiso de actividad fisica si los rechazaste anteriormente.");
+  }}
+  style={{
+    marginLeft: "6px",
+    width: "20px",
+    height: "20px",
+    borderRadius: "50%",
+    border: "1px solid #4baef2",
+    background: "#125486",
+    color: "#fff",
+    fontSize: "12px",
+    fontWeight: 800,
+    cursor: "pointer",
+    flexShrink: 0,
+    padding: 0
+  }}
+>?</button>
+
+              {batteryError && (
+                <p style={{ color: "#ffc94a", fontSize: "13px" }}>
+                  {batteryError}
+                </p>
+              )}
+            </div>
+          )}
+
+{message && (
             <div
               style={{
                 marginTop: "16px",
