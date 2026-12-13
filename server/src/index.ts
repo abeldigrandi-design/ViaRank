@@ -4052,7 +4052,14 @@ const speedReviewsForHistory =
           },
         },
         select: {
+          id: true,
           activityId: true,
+          referenceSpeed: true,
+          referenceMinSpeed: true,
+          maximumMinutes: true,
+          maxContinuousSeconds: true,
+          minContinuousSeconds: true,
+          reviewReason: true,
         },
       })
     : [];
@@ -4328,6 +4335,12 @@ return res.json({
             ...activity,
 hasOverlap: overlappingActivityIds.has(activity.id),
             hasSpeedReview: speedReviewIdsForHistory.has(activity.id),
+            speedReview: speedReviewsForHistory.find(
+              (review) => review.activityId === activity.id
+            ) ?? null,
+            speedReviewId: speedReviewsForHistory.find(
+              (review) => review.activityId === activity.id
+            )?.id ?? null,
             overlappingActivityIds:
               Array.from(
                 overlapPartnersByActivityId.get(activity.id) ?? []
@@ -4366,7 +4379,11 @@ hasOverlap: overlappingActivityIds.has(activity.id),
           })
         )
           .map((activity) => ({ ...activity, source: String(activity.source), type: String(activity.type) }))
-          .concat(adminHistory)
+          .concat(adminHistory.map((activity) => ({
+            ...activity,
+            speedReviewId: null,
+            speedReview: null
+          })))
           .sort((a, b) => b.startDate.getTime() - a.startDate.getTime()),
       });
     } catch (error) {
@@ -5695,6 +5712,18 @@ penalty: (() => {
               },
               select: { canCreateEvents: true },
             }))?.canCreateEvents === true,
+          canManageVar:
+            requester?.role === "SUPER_ADMIN" ||
+            group.administratorId === requesterId ||
+            (await prisma.groupMember.findUnique({
+              where: {
+                userId_groupId: { userId: requesterId, groupId }
+              },
+              select: { canManageVar: true }
+            }))?.canManageVar === true,
+          activityControlSpeed: group.activityControlSpeed,
+          activityControlMinSpeed: group.activityControlMinSpeed,
+          activityControlMinutes: group.activityControlMinutes,
           visibility: group.visibility,
           joinCode:
             group.administratorId === requesterId ||
@@ -6213,9 +6242,17 @@ app.post(
         });
       }
 
+      const varMembership = await prisma.groupMember.findUnique({
+        where: {
+          userId_groupId: { userId: requesterId, groupId }
+        },
+        select: { canManageVar: true }
+      });
+
       const canManage =
         requester.role === "SUPER_ADMIN" ||
-        group.administratorId === requesterId;
+        group.administratorId === requesterId ||
+        varMembership?.canManageVar === true;
 
       if (!canManage) {
         return res.status(403).json({
@@ -7675,35 +7712,103 @@ app.patch(
         select: { role: true },
       });
 
+      const varMembership = await prisma.groupMember.findUnique({
+        where: {
+          userId_groupId: { userId: requesterId, groupId }
+        },
+        select: { canManageVar: true }
+      });
+
       if (
         requester?.role !== "SUPER_ADMIN" &&
-        group.administratorId !== requesterId
+        group.administratorId !== requesterId &&
+        varMembership?.canManageVar !== true
       ) {
         return res.status(403).json({
           error: "No tienes permiso para resolver esta alerta",
         });
       }
 
-      const review = await prisma.groupActivityReview.findFirst({
-        where: { id: reviewId, groupId },
+      const updated = await prisma.$transaction(async (tx) => {
+        const initial = await tx.groupActivityReview.findFirst({
+          where: { id: reviewId, groupId },
+        });
+
+        if (!initial) return null;
+
+        await tx.$queryRaw`SELECT id FROM "Activity" WHERE id = ${initial.activityId} FOR UPDATE`;
+
+        const review = await tx.groupActivityReview.findFirst({
+          where: { id: reviewId, groupId },
+        });
+
+        if (!review) return null;
+
+        if (req.body?.withdraw === true) {
+          if (!review.needsReview) return null;
+
+          const activity = await tx.activity.findUnique({
+            where: { id: review.activityId },
+            select: { id: true, distance: true },
+          });
+
+          if (!activity) return null;
+
+          const existing = await tx.groupActivityPenalty.findUnique({
+            where: {
+              groupId_activityId: {
+                groupId,
+                activityId: activity.id,
+              },
+            },
+          });
+
+          if (!existing || existing.revertedAt !== null) {
+            const penalty = {
+              appliedBy: requesterId,
+              reason: "Control de velocidad (VAR)",
+              originalDistanceMeters: activity.distance,
+              rankingDistanceMeters: 10,
+              appliedAt: new Date(),
+            };
+
+            await tx.groupActivityPenalty.upsert({
+              where: {
+                groupId_activityId: {
+                  groupId,
+                  activityId: activity.id,
+                },
+              },
+              create: {
+                groupId,
+                activityId: activity.id,
+                ...penalty,
+              },
+              update: {
+                ...penalty,
+                revertedAt: null,
+              },
+            });
+          }
+        }
+
+        return tx.groupActivityReview.update({
+          where: { id: review.id },
+          data: {
+            needsReview: false,
+            resolvedAt: review.resolvedAt ?? new Date(),
+            resolvedById: review.resolvedById ?? requesterId,
+          },
+        });
       });
 
-      if (!review) {
+      if (!updated) {
         return res.status(404).json({
-          error: "Alerta no encontrada",
+          error: "Alerta no encontrada o ya resuelta",
         });
       }
 
-      const updated = await prisma.groupActivityReview.update({
-        where: { id: review.id },
-        data: {
-          needsReview: false,
-          resolvedAt: review.resolvedAt ?? new Date(),
-          resolvedById: review.resolvedById ?? requesterId,
-        },
-      });
-
-      return res.json({
+return res.json({
         success: true,
         review: updated,
       });
@@ -7758,9 +7863,17 @@ app.get(
         });
       }
 
+      const varMembership = await prisma.groupMember.findUnique({
+        where: {
+          userId_groupId: { userId: requesterId, groupId }
+        },
+        select: { canManageVar: true }
+      });
+
       const canManage =
         requester.role === "SUPER_ADMIN" ||
-        group.administratorId === requesterId;
+        group.administratorId === requesterId ||
+        varMembership?.canManageVar === true;
 
       if (!canManage) {
         return res.status(403).json({
@@ -7835,6 +7948,134 @@ app.get(
    LISTAR MIEMBROS DEL GRUPO
 --------------------------------------------------------- */
 
+/* PERMISOS INDEPENDIENTES DE GESTION */
+app.patch(
+  "/api/groups/:groupId/members/:userId/management-permissions",
+  async (req, res) => {
+    try {
+      const requesterId = getAuthenticatedUserId(req);
+      const { groupId, userId } = req.params;
+
+      if (!requesterId) {
+        return res.status(401).json({ error: "Usuario no autenticado" });
+      }
+
+      const group = await prisma.sportGroup.findUnique({
+        where: { id: groupId },
+        select: { administratorId: true },
+      });
+
+      if (!group) {
+        return res.status(404).json({ error: "Grupo no encontrado" });
+      }
+
+      const requester = await prisma.user.findUnique({
+        where: { id: requesterId },
+        select: { role: true },
+      });
+
+      if (
+        requester?.role !== "SUPER_ADMIN" &&
+        group.administratorId !== requesterId
+      ) {
+        return res.status(403).json({
+          error: "No tenés permiso para asignar estas funciones",
+        });
+      }
+
+      if (userId === requesterId || userId === group.administratorId) {
+        return res.status(400).json({
+          error: "No se pueden modificar los permisos de esta cuenta",
+        });
+      }
+
+      const targetUser = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { role: true },
+      });
+
+      if (!targetUser) {
+        return res.status(404).json({ error: "Usuario no encontrado" });
+      }
+
+      if (targetUser.role === "SUPER_ADMIN") {
+        return res.status(403).json({
+          error: "Los permisos del SUPER_ADMIN no se modifican desde un grupo",
+        });
+      }
+
+      const allowed = [
+        "canManageVar",
+
+
+      ] as const;
+
+      const data: {
+        canManageVar?: boolean;
+
+
+      } = {};
+
+      const body = req.body ?? {};
+
+      if (
+        typeof body !== "object" ||
+        Array.isArray(body) ||
+        Object.keys(body).some(
+          (key) => !allowed.includes(key as typeof allowed[number])
+        )
+      ) {
+        return res.status(400).json({ error: "Campos de permisos inválidos" });
+      }
+
+      for (const key of allowed) {
+        if (body[key] !== undefined) {
+          if (typeof body[key] !== "boolean") {
+            return res.status(400).json({
+              error: `El permiso ${key} debe ser verdadero o falso`,
+            });
+          }
+          data[key] = body[key];
+        }
+      }
+
+      if (Object.keys(data).length === 0) {
+        return res.status(400).json({ error: "No se indicaron permisos" });
+      }
+
+      const membership = await prisma.groupMember.findUnique({
+        where: { userId_groupId: { userId, groupId } },
+        select: { id: true },
+      });
+
+      if (!membership) {
+        return res.status(404).json({
+          error: "El atleta no pertenece a este grupo",
+        });
+      }
+
+      const updated = await prisma.groupMember.update({
+        where: { userId_groupId: { userId, groupId } },
+        data,
+        select: {
+          userId: true,
+          groupId: true,
+          canManageVar: true,
+
+
+        },
+      });
+
+      return res.json({ success: true, membership: updated });
+    } catch (error) {
+      console.error("Error actualizando permisos de gestión:", error);
+      return res.status(500).json({
+        error: "No se pudieron actualizar los permisos",
+      });
+    }
+  }
+);
+
 app.get(
   "/api/groups/:groupId/members",
   async (req, res) => {
@@ -7880,6 +8121,7 @@ const { groupId } = req.params;
                 id: true,
                 joinedAt: true,
                 canCreateEvents: true,
+                canManageVar: true,
 
                 user: {
                   select: {
@@ -7939,6 +8181,7 @@ const { groupId } = req.params;
            id: string;
 joinedAt: Date;
 canCreateEvents: boolean;
+ canManageVar: boolean;
 user: {
   id: string;
   firstName: string;
@@ -7955,6 +8198,7 @@ user: {
 
             canCreateEvents:
               membership.canCreateEvents,
+            canManageVar: membership.canManageVar,
 
             user: {
               ...membership.user,

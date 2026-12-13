@@ -185,6 +185,7 @@ model GroupMember {
   @@unique([userId, groupId])
   @@index([groupId])
   @@index([userId])
+  canManageVar Boolean @default(false)
   canValidateExternalKm Boolean @default(false)
 }
 
