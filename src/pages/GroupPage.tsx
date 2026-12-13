@@ -3353,119 +3353,146 @@ datos: [
 
           <div style={{ display: "grid", gap: "10px" }}>
           {upcomingEvents.length > 0 ? upcomingEvents.map((upcomingEvent) => (
-            <div key={upcomingEvent.id} style={{
-              border: "1px solid #25b9ff",
-              borderRadius: "12px",
-              padding: "11px",
-              background: "linear-gradient(135deg, #103657, #061a30)",
-              boxShadow: "0 0 10px rgba(20,140,255,.20)",
-            }}>
-              <div style={{
-                display: "flex",
-                gap: "12px",
-                alignItems: "center",
-              }}>
-                <img
-                  src={group.imageUrl || sportCiclismo}
-                  alt=""
-                  style={{
-                    width: "75px",
-                    height: "92px",
-                    objectFit: "cover",
-                    borderRadius: "9px",
-                    flexShrink: 0,
-                    border: "1px solid #286c9a",
-                  }}
-                />
+  <div key={upcomingEvent.id} style={{
+    border: "1px solid #43c8ff",
+    borderRadius: "13px",
+    padding: "11px",
+    background: "radial-gradient(ellipse at top left,#164c79 0%,#0a2848 45%,#041326 100%)",
+    boxShadow: "inset 0 0 14px #17639955,0 0 10px #139fff44"
+  }}>
+    <div style={{
+      display:"flex",
+      alignItems:"center",
+      justifyContent:"space-between",
+      gap:8
+    }}>
+      <strong style={{
+        color:"#fff",
+        fontSize:23,
+        fontWeight:900,
+        fontStyle:"italic",
+        textShadow:"0 2px 4px #000"
+      }}>Evento</strong>
+      <EstadoEvento
+        status={upcomingEvent.status}
+        style={{padding:"4px 8px",fontSize:11}}
+      />
+    </div>
 
-                <div style={{
-                  flex: 1,
-                  minWidth: 0,
-                  display: "grid",
-                  gap: "5px",
-                }}>
-                  <div style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: "6px",
-                    width: "100%",
-                  }}>
-                    <strong style={{
-                      color: "#fff",
-                      fontSize: "17px",
-                      fontWeight: 800,
-                    }}>
-                      Evento
-                    </strong>
-</div>
-<div style={{display:"flex",justifyContent:"flex-start",minWidth:0}}>
-  <EstadoEvento
-    status={upcomingEvent.status}
-    style={{padding:"3px 6px",fontSize:10}}
-  />
-                  </div>
+    <div style={{
+      height:2,
+      margin:"8px 0 10px",
+      background:"linear-gradient(90deg,transparent,#37bfff,#e2faff,#37bfff,transparent)",
+      boxShadow:"0 0 7px #24baff"
+    }}/>
 
-                  <div style={{
-                    color: "#fff",
-                    fontSize: "13px",
-                    fontWeight: 700,
-                    overflowWrap: "anywhere",
-                  }}>
-                    📍 Destino: {upcomingEvent.destination || "A definir"}
-                  </div>
+    <div style={{
+      display:"flex",
+      alignItems:"center",
+      gap:6
+    }}>
+      <img
+        src={group.imageUrl || sportCiclismo}
+        alt=""
+        style={{
+          width:"29%",
+          maxWidth:110,
+          aspectRatio:"1 / 1",
+          objectFit:"contain",
+          borderRadius:10,
+          flexShrink:0
+        }}
+      />
 
-                  <div style={{
-                    color: "#d7edff",
-                    fontSize: "13px",
-                    fontWeight: 700,
-                  }}>
-                    📅 {new Date(upcomingEvent.eventDate.slice(0, 10) + "T12:00:00").toLocaleDateString("es-AR")}
-                    {" · "}
-                    {upcomingEvent.departureTime}
-                  </div>
+      <div style={{
+        width:2,
+        alignSelf:"stretch",
+        flexShrink:0,
+        background:"linear-gradient(180deg,transparent,#37bfff,#e2faff,#37bfff,transparent)",
+        boxShadow:"0 0 7px #24baff"
+      }}/>
 
-                  {upcomingEvent.organizer && (
-                    <div style={{
-                      color: "#d7edff",
-                      fontSize: "12px",
-                      fontWeight: 700,
-                    }}>
-                      👤 Organiza: {`${upcomingEvent.organizer.firstName || ""} ${upcomingEvent.organizer.lastName || ""}`.trim()}
-                    </div>
-                  )}
+      <div style={{
+        flex:1,
+        minWidth:0,
+        display:"grid",
+        gap:5
+      }}>
+        <div style={{minWidth:0}}>
+          <div style={{
+            color:"#a5dfff",
+            fontSize:15,
+            fontWeight:800,
+            marginBottom:3
+          }}>
+            Destino:
+          </div>
 
-                  
-                </div>
-              </div>
+          <div style={{
+            color:"#fff",
+            fontSize:(upcomingEvent.destination || "").length > 20 ? 22 : 26,
+            fontWeight:900,
+            fontStyle:"italic",
+            lineHeight:1.08,
+            overflowWrap:"anywhere",
+            textShadow:"0 2px 5px #000"
+          }}>
+            {upcomingEvent.destination || "A definir"}
+          </div>
+        </div>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setModoParticipante(true);
-                  setSelectedEvent(upcomingEvent);
-                  setShowEventForm(false);
-                  setActiveTab("events");
-                }}
-                style={{
-                  display: "block",
-                  width: "100%",
-                  minHeight: "24px",
-                  padding: "4px 10px",
-                  marginTop: "11px",
-                  borderRadius: "8px",
-                  border: "1px solid #6dffa1",
-                  background: "linear-gradient(180deg,#20d66d,#07853d)",
-                  boxShadow: "inset 0 1px 2px rgba(255,255,255,.32), 0 2px 0 #045a29",
-                  color: "#fff",
-                  fontSize: "12px",
-                  fontWeight: 800,
-                  cursor: "pointer",
-                }}
-              >
-                Ver evento y sumarme
-              </button>
-            </div>          )) : (
+        <div style={{
+          color:"#e4f4ff",
+          fontSize:14,
+          fontWeight:800
+        }}>
+          {"\u{1F4C5} "}
+          {new Date(upcomingEvent.eventDate.slice(0,10) + "T12:00:00").toLocaleDateString("es-AR")}
+          {" \u00B7 "}
+          {upcomingEvent.departureTime}
+        </div>
+
+        {upcomingEvent.organizer && (
+          <div style={{
+            color:"#d7edff",
+            fontSize:12,
+            fontWeight:700,
+            overflowWrap:"anywhere"
+          }}>
+            {"\u{1F464} "}Organiza: {`${upcomingEvent.organizer.firstName || ""} ${upcomingEvent.organizer.lastName || ""}`.trim()}
+          </div>
+        )}
+      </div>
+    </div>
+
+    <button
+      type="button"
+      onClick={() => {
+        setModoParticipante(true);
+        setSelectedEvent(upcomingEvent);
+        setShowEventForm(false);
+        setActiveTab("events");
+      }}
+      style={{
+        display:"block",
+        width:"100%",
+        minHeight:32,
+        padding:"6px 10px",
+        marginTop:12,
+        borderRadius:9,
+        border:"1px solid #83ffb4",
+        background:"linear-gradient(180deg,#28e77c,#0caf50 48%,#067536)",
+        boxShadow:"inset 0 2px 3px #ffffff66,0 3px 0 #034c25,0 0 9px #19df5944",
+        color:"#fff",
+        fontSize:15,
+        fontWeight:900,
+        textShadow:"0 1px 3px #064c24",
+        cursor:"pointer"
+      }}
+    >
+      Ver evento y sumarme
+    </button>
+</div>          )) : (
             <div style={{
               padding: "8px 12px",
               borderRadius: "9px",
@@ -4984,10 +5011,19 @@ datos: [
 
                   <input
                     value={destination}
-                    onChange={(e) => setDestination(e.target.value)}
+                    maxLength={30}
+                    onChange={(e) => setDestination(e.target.value.slice(0,30))}
                     placeholder="Destino"
                     style={eventInputStyle}
                   />
+                  <div style={{
+                    textAlign:"right",
+                    color:"#a5dfff",
+                    fontSize:11,
+                    fontWeight:700
+                  }}>
+                    {destination.length}/30
+                  </div>
 
                   <div>
                     <div className="vr-etiqueta-unificada" style={{color:"#c9eaff",fontSize:13,fontWeight:700,marginBottom:3}}>Regreso estimado</div>
