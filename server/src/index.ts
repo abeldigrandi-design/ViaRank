@@ -4013,8 +4013,17 @@ const canView =
         }
       }
 
-      const where: any = {
+      const filtroHistorico = obtenerFiltroHistorico(req.query);
+
+      if (filtroHistorico === false) {
+        return res.status(400).json({
+          error: "Periodo no valido"
+        });
+      }
+
+const where: any = {
         userId,
+        ...(filtroHistorico || {}),
       };
 
       if (sport) {
@@ -4191,6 +4200,7 @@ const resolvedPairKeys = new Set(
               where: {
                 groupId,
                 userId,
+                ...(filtroHistorico || {}),
                 ...(sport && sport !== historyGroup.sport
                   ? { id: "__NO_MATCH__" }
                   : {}),
@@ -5271,7 +5281,22 @@ const memberIds =
         startDate = new Date(Date.UTC(year, 0, 1, 3, 0, 0));
       }
 
-      const where: any = {
+      const filtroHistorico = obtenerFiltroHistorico(
+        req.query.year === undefined &&
+        req.query.month === undefined &&
+        year >= 2027 &&
+        (period === "month" || period === "year")
+          ? { year, month: month + 1, period }
+          : req.query
+      );
+
+      if (filtroHistorico === false) {
+        return res.status(400).json({
+          error: "Periodo no valido"
+        });
+      }
+
+const where: any = {
         userId: {
           in: memberIds,
         },
@@ -5280,10 +5305,10 @@ const memberIds =
           group.sport,
       };
 
-      if (startDate) {
-        where.startDate = {
-          gte: startDate,
-        };
+      if (filtroHistorico) {
+        Object.assign(where, filtroHistorico);
+      } else if (startDate) {
+        where.startDate = { gte: startDate };
       }
 
       const activities =
@@ -5519,9 +5544,9 @@ const memberIds =
           where: {
             groupId,
             userId: { in: memberIds },
-            ...(startDate
+            ...(filtroHistorico || (startDate
               ? { startDate: { gte: startDate } }
-              : {}),
+              : {})),
           },
           select: {
             id: true,
@@ -16532,3 +16557,61 @@ app.listen(
 );
 
 
+
+
+function obtenerFiltroHistorico(query: {
+  year?: unknown;
+  month?: unknown;
+  period?: unknown;
+}) {
+  if (query.year === undefined &&
+      query.month === undefined) return null;
+
+  const y = Number(query.year);
+  const m = Number(query.month);
+  const p = String(query.period || "");
+  const now = new Date();
+  const actual = new Date(now.getTime() - 10800000);
+
+  if (
+    !Number.isInteger(y) ||
+    y < 2020 ||
+    y > actual.getUTCFullYear() ||
+    (p !== "month" && p !== "year") ||
+    (p === "month" &&
+      (!Number.isInteger(m) || m < 1 || m > 12))
+  ) return false as const;
+
+  const start = new Date(Date.UTC(
+    y, p === "month" ? m - 1 : 0, 1, 3
+  ));
+
+  const end = p === "month"
+    ? new Date(Date.UTC(y, m, 1, 3))
+    : new Date(Date.UTC(y + 1, 0, 1, 3));
+
+  if (start > now) return false as const;
+
+  const transition = new Date("2027-01-01T03:00:00.000Z");
+
+  return {
+    OR: [
+      {
+        startDate: { gte: start, lt: end },
+        createdAt: {
+          lt: new Date(Math.min(
+            end.getTime(), transition.getTime()
+          ))
+        }
+      },
+      {
+        createdAt: {
+          gte: new Date(Math.max(
+            start.getTime(), transition.getTime()
+          )),
+          lt: end
+        }
+      }
+    ]
+  };
+}
