@@ -344,6 +344,13 @@ export function registerIntervalsRoutes(
           continue;
         }
 
+        if (
+          !process.env.INTERVALS_TEST_ATHLETE_ID ||
+          athleteId !== process.env.INTERVALS_TEST_ATHLETE_ID
+        ) {
+          continue;
+        }
+
         await prisma.activity.upsert({
           where: {
             source_externalId: {
