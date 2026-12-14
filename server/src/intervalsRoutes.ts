@@ -278,6 +278,7 @@ export function registerIntervalsRoutes(
 
 
   app.post("/api/intervals/webhook", async (req, res) => {
+    console.log("INTERVALS_DIAG: webhook recibido");
     const expected = process.env.INTERVALS_WEBHOOK_SECRET;
     const received = req.body?.secret;
 
@@ -298,39 +299,39 @@ export function registerIntervalsRoutes(
 
     try {
       for (const event of req.body.events) {
-        if (!event || typeof event !== "object") continue;
-        if (event.type !== "ACTIVITY_UPLOADED") continue;
+        if (!event || typeof event !== "object") { console.log("INTERVALS_DIAG: filtro descartado", "!event || typeof event !== \"object\""); continue; }
+        if (event.type !== "ACTIVITY_UPLOADED") { console.log("INTERVALS_DIAG: filtro descartado", "event.type !== \"ACTIVITY_UPLOADED\""); continue; }
 
         const activity = event.activity;
-        if (!activity) continue;
-        if (activity.source !== "OAUTH_CLIENT") continue;
-        if (activity.oauth_client_id !== 355) continue;
-        if (activity.type !== "Ride") continue;
+        if (!activity) { console.log("INTERVALS_DIAG: filtro descartado", "!activity"); continue; }
+        if (activity.source !== "OAUTH_CLIENT") { console.log("INTERVALS_DIAG: filtro descartado", "activity.source !== \"OAUTH_CLIENT\""); continue; }
+        if (activity.oauth_client_id !== 355) { console.log("INTERVALS_DIAG: filtro descartado", "activity.oauth_client_id !== 355"); continue; }
+        if (activity.type !== "Ride") { console.log("INTERVALS_DIAG: filtro descartado", "activity.type !== \"Ride\""); continue; }
 
         const athleteId = String(event.athlete_id ?? "");
-        if (!athleteId) continue;
-        if (String(activity.icu_athlete_id ?? "") !== athleteId) continue;
+        if (!athleteId) { console.log("INTERVALS_DIAG: filtro descartado", "!athleteId"); continue; }
+        if (String(activity.icu_athlete_id ?? "") !== athleteId) { console.log("INTERVALS_DIAG: filtro descartado", "String(activity.icu_athlete_id ?? \"\") !== athleteId"); continue; }
 
         const connection = await prisma.intervalsConnection.findUnique({
           where: { athleteId },
           include: { user: { select: { isActive: true } } }
         });
 
-        if (!connection?.user.isActive) continue;
+        if (!connection?.user.isActive) { console.log("INTERVALS_DIAG: filtro descartado", "!connection?.user.isActive"); continue; }
 
-        if (typeof activity.id !== "string" || !activity.id) continue;
-        if (typeof activity.start_date !== "string") continue;
+        if (typeof activity.id !== "string" || !activity.id) { console.log("INTERVALS_DIAG: filtro descartado", "typeof activity.id !== \"string\" || !activity.id"); continue; }
+        if (typeof activity.start_date !== "string") { console.log("INTERVALS_DIAG: filtro descartado", "typeof activity.start_date !== \"string\""); continue; }
 
         const startDate = new Date(activity.start_date);
         const distance = activity.distance;
         const movingTime = activity.moving_time;
 
-        if (!Number.isFinite(startDate.getTime())) continue;
-        if (startDate < connection.connectedAt) continue;
-        if (startDate.getTime() > Date.now()) continue;
+        if (!Number.isFinite(startDate.getTime())) { console.log("INTERVALS_DIAG: filtro descartado", "!Number.isFinite(startDate.getTime())"); continue; }
+        if (startDate < connection.connectedAt) { console.log("INTERVALS_DIAG: filtro descartado", "startDate \u003c connection.connectedAt"); continue; }
+        if (startDate.getTime() > Date.now()) { console.log("INTERVALS_DIAG: filtro descartado", "startDate.getTime() \u003e Date.now()"); continue; }
 
-        if (!Number.isFinite(distance) || distance <= 0) continue;
-        if (!Number.isInteger(movingTime) || movingTime <= 0) continue;
+        if (!Number.isFinite(distance) || distance <= 0) { console.log("INTERVALS_DIAG: filtro descartado", "!Number.isFinite(distance) || distance \u003c= 0"); continue; }
+        if (!Number.isInteger(movingTime) || movingTime <= 0) { console.log("INTERVALS_DIAG: filtro descartado", "!Number.isInteger(movingTime) || movingTime \u003c= 0"); continue; }
 
         const externalId = JSON.stringify([
           connection.userId,
