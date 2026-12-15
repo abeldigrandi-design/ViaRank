@@ -41,6 +41,7 @@ enum ActivitySource {
   GOOGLE_HEALTH
   RIDE_WITH_GPS
   IGPSPORT
+  POLAR
   VIARANK
 }
 

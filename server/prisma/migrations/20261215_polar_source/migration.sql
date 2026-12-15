@@ -1,0 +1,1 @@
+ALTER TYPE "ActivitySource" ADD VALUE IF NOT EXISTS 'POLAR';

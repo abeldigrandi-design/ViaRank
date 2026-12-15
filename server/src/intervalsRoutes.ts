@@ -39,6 +39,70 @@ export function registerIntervalsRoutes(
     }
   });
 
+  app.get("/api/intervals/connections", async (req, res) => {
+    res.setHeader("Cache-Control", "no-store");
+
+    try {
+      const userId = getAuthenticatedUserId(req);
+      if (!userId) return res.sendStatus(401);
+
+      const connection = await prisma.intervalsConnection.findUnique({
+        where: { userId }
+      });
+
+      if (!connection) {
+        return res.json({
+          authorized: false,
+          polar: false,
+          coros: false,
+          suunto: false,
+          wahoo: false
+        });
+      }
+
+      const token = decryptIntervalsToken(connection.accessToken);
+
+      const response = await fetch(
+        "https://intervals.icu/api/v1/athlete/" +
+        encodeURIComponent(connection.athleteId) +
+        "/connections",
+        {
+          redirect: "error",
+          headers: {
+            Authorization: `Bearer ${token}`
+          },
+          signal: AbortSignal.timeout(15000)
+        }
+      );
+
+      if (!response.ok) {
+        return res.status(502).json({
+          authorized: true,
+          verified: false,
+          upstreamStatus: response.status
+        });
+      }
+
+      const data = await response.json();
+
+      return res.json({
+        authorized: true,
+        verified: true,
+        polar: typeof data.polar_connected === "boolean"
+          ? data.polar_connected : null,
+        coros: typeof data.coros_connected === "boolean"
+          ? data.coros_connected : null,
+        suunto: typeof data.suunto_connected === "boolean"
+          ? data.suunto_connected : null,
+        wahoo: typeof data.wahoo_connected === "boolean"
+          ? data.wahoo_connected : null
+      });
+
+    } catch {
+      return res.sendStatus(500);
+    }
+  });
+
   app.post("/api/intervals/authorize", async (req, res) => {
     try {
       const userId = getAuthenticatedUserId(req);
@@ -304,9 +368,37 @@ export function registerIntervalsRoutes(
 
         const activity = event.activity;
         if (!activity) { console.log("INTERVALS_DIAG: filtro descartado", "!activity"); continue; }
-        if (activity.source !== "OAUTH_CLIENT") { console.log("INTERVALS_DIAG: filtro descartado", "activity.source !== \"OAUTH_CLIENT\""); continue; }
-        if (activity.oauth_client_id !== 355) { console.log("INTERVALS_DIAG: filtro descartado", "activity.oauth_client_id !== 355"); continue; }
-        if (activity.type !== "Ride") { console.log("INTERVALS_DIAG: filtro descartado", "activity.type !== \"Ride\""); continue; }
+        const isIGPSPORT =
+          activity.source === "OAUTH_CLIENT" &&
+          activity.oauth_client_id === 355;
+
+        const isPolar = activity.source === "POLAR";
+
+        if (!isIGPSPORT && !isPolar) continue;
+
+        const source = isIGPSPORT ? "IGPSPORT" : "POLAR";
+
+        const sports = {
+          Ride: "RIDE",
+          Run: "RUN",
+          Walk: "WALK",
+          Hike: "HIKE",
+          Swim: "SWIM"
+        } as const;
+
+        if (isIGPSPORT && activity.type !== "Ride") continue;
+
+        if (!Object.prototype.hasOwnProperty.call(sports, activity.type)) continue;
+
+        const sport = sports[activity.type as keyof typeof sports];
+
+        const sportNames = {
+          RIDE: "Ciclismo",
+          RUN: "Carrera",
+          WALK: "Caminata",
+          HIKE: "Senderismo",
+          SWIM: "Natacion"
+        };
 
         const athleteId = String(event.athlete_id ?? "");
         if (!athleteId) { console.log("INTERVALS_DIAG: filtro descartado", "!athleteId"); continue; }
@@ -340,7 +432,7 @@ export function registerIntervalsRoutes(
         ]);
 
         if (process.env.INTERVALS_IMPORT_ENABLED !== "true") {
-          console.log("IGPSPORT: actividad validada, importacion desactivada");
+          console.log(`${source}: actividad validada, importacion desactivada`);
           continue;
         }
 
@@ -348,17 +440,17 @@ export function registerIntervalsRoutes(
         await prisma.activity.upsert({
           where: {
             source_externalId: {
-              source: "IGPSPORT",
+              source,
               externalId
             }
           },
           update: {},
           create: {
-            source: "IGPSPORT",
+            source,
             externalId,
             userId: connection.userId,
-            type: "RIDE",
-            name: "Ciclismo iGPSPORT",
+            type: sport,
+            name: `${sportNames[sport]} ${isIGPSPORT ? "iGPSPORT" : "Polar"}`,
             distance,
             movingTime,
             elevationGain: Number.isFinite(activity.total_elevation_gain)
@@ -369,7 +461,7 @@ export function registerIntervalsRoutes(
           }
         });
 
-        console.log("IGPSPORT: actividad procesada");
+        console.log(`${source}: actividad procesada`);
       }
     } catch {
       console.error("Error importando actividad de Intervals");
