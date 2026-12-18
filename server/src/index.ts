@@ -104,7 +104,8 @@ app.get("/invitacion/:groupId/:eventId", (req, res) => {
   const play = "https://play.google.com/store/apps/details?id=com.viarank.app";
 
   const intent = "intent://" + destino +
-    "#Intent;scheme=https;package=com.viarank.app;end";
+    "#Intent;scheme=https;package=com.viarank.app;" +
+    "S.browser_fallback_url=" + encodeURIComponent(play) + ";end";
 
   const enlaceSeguro = intent.replace(/&/g, "&amp;")
     .replace(/"/g, "&quot;")
@@ -4125,7 +4126,7 @@ const resolvedVarPairs =
     ? await prisma.groupActivityVarResolution.findMany({
         where: {
           groupId,
-          
+
         },
         select: {
           firstActivityId: true,
@@ -4320,7 +4321,7 @@ for (let i = 0; i < varHistoryActivities.length; i++) {
     }
   }
 }
-      
+
       for (const activity of adminHistory) {
         activity.hasOverlap =
           overlappingActivityIds.has(activity.id);
@@ -5560,7 +5561,7 @@ const where: any = {
         });
 
       for (const adminActivity of adminActivities) {
-        
+
         const athlete = rankingMap.get(adminActivity.userId);
 
         if (!athlete) continue;
@@ -5573,7 +5574,7 @@ const where: any = {
             adminActivity.startDate.getTime()) / 1000
         );
       }
-      
+
       // VIARANK_ADMIN_VAR_RANKING_V1
       const varRankingActivities = [
         ...activities,
@@ -7226,6 +7227,7 @@ app.post(
             : {},
       } : null;
       const event = await prisma.groupEvent.create({
+        include: { organizer: { select: { firstName: true, lastName: true } } },
         data: {
           groupId,
           organizerId: userId,
@@ -7326,24 +7328,6 @@ app.patch("/api/groups/:groupId/events/:eventId", async (req, res) => {
     const existing = await prisma.groupEvent.findFirst({ where: { id: eventId, groupId } });
     if (!existing) return res.status(404).json({ error: "Evento no encontrado" });
 
-    // VIARANK: un evento publicado solo admite cambios de estado.
-    if (existing.publicationStatus === "PUBLISHED") {
-      const campos = Object.keys(req.body ?? {});
-      if (campos.length !== 1 || campos[0] !== "status") {
-        return res.status(409).json({
-          error: "El evento ya est├í publicado. Solo pod├®s cambiar su estado. Para modificar la salida, suspend├® el evento y cre├í uno nuevo."
-        });
-      }
-      if (!["CONFIRMED", "EVALUATING", "SUSPENDED"].includes(req.body.status)) {
-        return res.status(400).json({ error: "Estado inv├ílido" });
-      }
-      const event = await prisma.groupEvent.update({
-        where: { id: eventId },
-        data: { status: req.body.status }
-      });
-      return res.json({ success: true, event });
-    }
-
     const data: Prisma.GroupEventUpdateInput = {};
     const stringFields = ["title", "departureTime", "meetingPlace", "destination", "estimatedReturn", "plannedSpeed", "rules"] as const;
     for (const field of stringFields) {
@@ -7434,8 +7418,108 @@ app.patch("/api/groups/:groupId/events/:eventId", async (req, res) => {
             : {},
       };
     }
+
+    // VIARANK_HISTORIAL_EVENTO
+    const anterior = existing.details &&
+      typeof existing.details === "object" &&
+      !Array.isArray(existing.details)
+        ? existing.details as Record<string, any>
+        : {};
+
+    const nuevosDetalles =
+      data.details && typeof data.details === "object" &&
+      !Array.isArray(data.details) &&
+      data.details !== Prisma.DbNull
+        ? data.details as Record<string, any>
+        : data.details === Prisma.DbNull ? {} : anterior;
+
+    const historial = Array.isArray(anterior.changeHistory)
+      ? anterior.changeHistory : [];
+
+    function normalizar(valor: any): any {
+      if (valor instanceof Date) return valor.toISOString();
+      if (valor === undefined || valor === null || valor === "") return null;
+      if (Array.isArray(valor)) return valor.map(normalizar);
+      if (typeof valor === "object") {
+        return Object.fromEntries(
+          Object.keys(valor).sort().map(k => [k, normalizar(valor[k])])
+        );
+      }
+      return valor;
+    }
+
+    const cambios: any[] = [];
+
+    function comparar(campo: string, antes: any, despues: any) {
+      if (JSON.stringify(normalizar(antes)) !==
+          JSON.stringify(normalizar(despues))) {
+        cambios.push({
+          campo,
+          anterior: antes ?? null,
+          nuevo: despues ?? null
+        });
+      }
+    }
+
+    if (existing.publicationStatus === "PUBLISHED") {
+      for (const campo of Object.keys(data)) {
+        if (campo === "details") continue;
+        comparar(
+          campo,
+          (existing as any)[campo],
+          (data as any)[campo]
+        );
+      }
+
+      if (data.details !== undefined) {
+        for (const campo of new Set([
+          ...Object.keys(anterior),
+          ...Object.keys(nuevosDetalles)
+        ])) {
+          if (campo === "changeHistory") continue;
+          comparar(
+            "details." + campo,
+            anterior[campo],
+            nuevosDetalles[campo]
+          );
+        }
+      }
+
+      if (cambios.length) {
+        const motivo = typeof req.body.changeReason === "string"
+          ? req.body.changeReason.trim().slice(0,500)
+          : "";
+
+        data.details = {
+          ...nuevosDetalles,
+          changeHistory: [
+            ...historial,
+            {
+              fecha: new Date().toISOString(),
+
+responsableId: userId,
+responsableNombre: await prisma.user.findUnique({
+  where: { id: userId },
+  select: { firstName: true, lastName: true }
+}).then(u => u
+  ? [u.firstName,u.lastName].filter(Boolean).join(" ")
+  : ""),
+
+              motivo,
+              cambios
+            }
+          ]
+        } as Prisma.InputJsonValue;
+      } else if (data.details !== undefined && historial.length) {
+        data.details = {
+          ...nuevosDetalles,
+          changeHistory: historial
+        } as Prisma.InputJsonValue;
+      }
+    }
+
     if (Object.keys(data).length === 0) return res.status(400).json({ error: "No hay cambios para guardar" });
-    const event = await prisma.groupEvent.update({ where: { id: eventId }, data });
+    const event = await prisma.groupEvent.update({ where: { id: eventId }, data, include: { organizer: { select: { firstName: true, lastName: true } } } });
     return res.json({ success: true, event });
   } catch (error) {
     console.error("Error editando evento:", error);
@@ -10077,7 +10161,7 @@ app.get(
               })()
             : tripTransfers;
 
-        
+
         const equipmentWithoutFinancials =
           tripEquipment.map((item) => {
             const {
