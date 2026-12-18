@@ -34,6 +34,43 @@ app.get("/.well-known/assetlinks.json", (_req, res) => {
     }
   ]);
 });
+app.get("/ingresar", (_req, res) => {
+  const play = "https://play.google.com/store/apps/details?id=com.viarank.app";
+  const intent = "intent://viarank.onrender.com/ingresar#Intent;scheme=https;package=com.viarank.app;S.browser_fallback_url=" + encodeURIComponent(play) + ";end";
+
+  res.setHeader("Content-Type", "text/html; charset=utf-8");
+  res.setHeader("Cache-Control", "no-store");
+
+  return res.send(`<!doctype html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ViaRank</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;display:grid;place-items:center;padding:24px;background:linear-gradient(160deg,#071629,#123a63);color:white;font-family:Arial,sans-serif}
+main{width:100%;max-width:420px;text-align:center;padding:30px 22px;background:#102c49;border-radius:22px}
+h1{font-size:44px;color:#ff941f;margin:0}
+a{display:block;padding:16px;margin:16px 0;border-radius:12px;color:white;text-decoration:none;font-weight:bold}
+.abrir{background:#078b48}
+.instalar{background:#1675d1}
+small{color:#c8d9eb;line-height:1.5}
+</style>
+</head>
+<body>
+<main>
+<h1>ViaRank</h1>
+<h2>Mas que kilometros, una comunidad</h2>
+<p>La app para grupos deportivos.</p>
+<a class="abrir" href="${intent}">Abrir ViaRank</a>
+<a class="instalar" href="${play}">Descargar gratis desde Google Play</a>
+<small>Si Facebook no abre la aplicaci&oacute;n, seleccion&aacute; Abrir en navegador externo.</small>
+</main>
+</body>
+</html>`);
+});
+
 app.get("/invitacion/:groupId", (req, res) => {
   res.setHeader("Content-Type", "text/html; charset=utf-8");
   res.setHeader("Cache-Control", "no-store");
