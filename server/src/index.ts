@@ -8290,6 +8290,92 @@ app.patch(
 );
 
 app.get(
+  "/api/groups/:groupId/participants",
+  async (req, res) => {
+    try {
+      const requesterId = getAuthenticatedUserId(req);
+
+      if (!requesterId) {
+        return res.status(401).json({
+          error: "Usuario no autenticado",
+        });
+      }
+
+      const group = await prisma.sportGroup.findUnique({
+        where: { id: req.params.groupId },
+        select: {
+          administratorId: true,
+          members: {
+            select: {
+              canCreateEvents: true,
+              canManageVar: true,
+              user: {
+                select: {
+                  id: true,
+                  firstName: true,
+                  lastName: true,
+                  profilePicture: true,
+                },
+              },
+            },
+          },
+        },
+      });
+
+      if (!group) {
+        return res.status(404).json({
+          error: "Grupo no encontrado",
+        });
+      }
+
+      const requester = await prisma.user.findUnique({
+        where: { id: requesterId },
+        select: { role: true },
+      });
+
+      const allowed = requester && (
+        requester.role === "SUPER_ADMIN" ||
+        group.administratorId === requesterId ||
+        group.members.some(m => m.user.id === requesterId)
+      );
+
+      if (!allowed) {
+        return res.status(403).json({
+          error: "No perteneces a este grupo",
+        });
+      }
+
+      const members = group.members.map(m => ({
+        ...m.user,
+        isAdministrator:
+          m.user.id === group.administratorId,
+        isCollaborator:
+          m.user.id !== group.administratorId &&
+          (m.canCreateEvents || m.canManageVar),
+      }));
+
+      members.sort((a, b) =>
+        `${a.lastName} ${a.firstName}`.localeCompare(
+          `${b.lastName} ${b.firstName}`, "es"
+        )
+      );
+
+      return res.json({
+        success: true,
+        count: members.length,
+        members,
+      });
+    } catch (error) {
+      console.error("Error obteniendo integrantes:", error);
+      return res.status(500).json({
+        error: "No se pudieron obtener los integrantes",
+      });
+    }
+  }
+);
+
+
+app.get(
   "/api/groups/:groupId/members",
   async (req, res) => {
     try {
