@@ -61,7 +61,22 @@ export function parseImageActivity(
     ["WINDSURF", /\bwindsurf\b/],
   ];
 
-  const foundSports = sports.filter(s => s[1].test(text));
+  const stravaLayout =
+    /\bathlete intelligence\b/.test(text) &&
+    /\btiempo en movimiento\b/.test(text) &&
+    /\bvelocidad media\b/.test(text) &&
+    /\bdistancia\b/.test(text);
+
+  const narrativePattern =
+    /^[ \t]*rodada(?:[ \t]+[a-z]+){0,4}[ \t]+de[ \t]+(\d+(?:[.,]\d+)?)[ \t]*km\b/gm;
+
+  const narrativeDistances = [...text.matchAll(narrativePattern)]
+    .map(m => Number(m[1].replace(",", ".")) * 1000);
+
+  const foundSports = sports.filter(s =>
+    s[1].test(text) ||
+    (s[0] === "RIDE" && stravaLayout && narrativeDistances.length > 0)
+  );
 
   const type = foundSports.length === 1
     ? foundSports[0][0]
@@ -116,6 +131,52 @@ export function parseImageActivity(
     }
   }
 
+  // Priorizar la estadistica principal sobre el resumen narrativo.
+  if (stravaLayout && narrativeDistances.length > 0) {
+    distance = null;
+
+    const labelled = [...new Set(
+      [...text.matchAll(
+        /^[ \t]*distancia[ \t]*:?[ \t]*(?:\r?\n[ \t]*)?(\d+(?:[.,]\d+)?)[ \t]*km[ \t]*\r?$/gm
+      )].map(m => Number(m[1].replace(",", ".")) * 1000)
+    )];
+
+    const withoutNarrative = text.replace(narrativePattern, "");
+
+    const remaining = [...new Set(
+      [...withoutNarrative.matchAll(
+        /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(km|mi)\b(?!\s*\/)/g
+      )].map(m =>
+        Number(m[1].replace(",", ".")) *
+        (m[2] === "mi" ? 1609.344 : 1000)
+      )
+    )];
+
+    const averages = [...new Set(
+      [...text.matchAll(
+        /\bvelocidad media\s*(\d+(?:[.,]\d+)?)\s*km\s*\/\s*h\b/g
+      )].map(m => Number(m[1].replace(",", ".")))
+    )];
+
+    if (
+      labelled.length === 1 &&
+      remaining.length === 1 &&
+      labelled[0] === remaining[0] &&
+      labelled[0] > 0 &&
+      labelled[0] <= 2000000 &&
+      narrativeDistances.every(v => Math.abs(v - labelled[0]) <= 100.01) &&
+      averages.length === 1 &&
+      averages[0] > 0 &&
+      movingTime && movingTime <= 604800
+    ) {
+      const expected = labelled[0] / movingTime * 3.6;
+
+      if (Math.abs(expected - averages[0]) <= Math.max(0.12, averages[0] * 0.01)) {
+        distance = labelled[0];
+      }
+    }
+  }
+
   if (distance === null || distance <= 0 || distance > 2000000) {
     reasons.push("DISTANCIA_NO_CONFIRMADA");
   }
@@ -137,6 +198,25 @@ export function parseImageActivity(
     /\b(\d{1,2})\s+(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\.?(?:\s+(20\d{2}))?\s*[@,]?\s*(\d{1,2}):(\d{2})\b/
   );
 
+  const fullMonths = [
+    "enero", "febrero", "marzo", "abril", "mayo", "junio",
+    "julio", "agosto", "septiembre", "octubre", "noviembre", "diciembre"
+  ];
+
+  const longDates = [...text.matchAll(
+    /\b(\d{1,2})\s+de\s+(enero|febrero|marzo|abril|mayo|junio|julio|agosto|septiembre|setiembre|octubre|noviembre|diciembre)\s+de\s+(20\d{2})\s+a\s+las?\s+(\d{1,2}):([0-5]\d)\s*([ap])\s*\.?\s*m\.?(?=\s|$)/g
+  )];
+
+  const distinctLongDates = new Set(
+    longDates.map(m => m.slice(1).join("|"))
+  );
+
+  const longWritten = distinctLongDates.size === 1 ? longDates[0] : null;
+
+  if (distinctLongDates.size > 1) {
+    reasons.push("FECHA_NO_CONFIRMADA");
+  }
+
   let day = 0;
   let month = 0;
   let year = 0;
@@ -149,6 +229,20 @@ export function parseImageActivity(
     year = Number(numeric[3]);
     hour = Number(numeric[4]);
     minute = Number(numeric[5]);
+  } else if (longWritten) {
+    day = Number(longWritten[1]);
+    month = fullMonths.indexOf(
+      longWritten[2] === "setiembre" ? "septiembre" : longWritten[2]
+    ) + 1;
+    year = Number(longWritten[3]);
+
+    const twelveHour = Number(longWritten[4]);
+    hour = twelveHour >= 1 && twelveHour <= 12
+      ? twelveHour % 12 + (longWritten[6] === "p" ? 12 : 0)
+      : 24;
+
+    minute = Number(longWritten[5]);
+
   } else if (written) {
     day = Number(written[1]);
     month = months.indexOf(written[2]) + 1;
