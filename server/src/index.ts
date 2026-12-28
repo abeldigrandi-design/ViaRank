@@ -522,7 +522,7 @@ promoteConfiguredUser().catch((error) => {
 app.use(cors());
 
 const standardJson = express.json({ limit: "1mb" });
-const imageJson = express.json({ limit: "2mb" });
+const imageJson = express.json({ limit: "3mb" });
 
 app.use((req, res, next) => {
   if (

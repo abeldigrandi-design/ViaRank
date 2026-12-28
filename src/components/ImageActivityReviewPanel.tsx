@@ -72,6 +72,7 @@ export default function ImageActivityReviewPanel() {
   const [active, setActive] = useState<Item | null>(null);
   const [image, setImage] = useState("");
   const [image2, setImage2] = useState("");
+  const [image3, setImage3] = useState("");
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -100,13 +101,15 @@ export default function ImageActivityReviewPanel() {
     setBusy(true);
     setImage("");
     setImage2("");
+    setImage3("");
     setMessage("");
     setActive(item);
 
     try {
-      const result = await api(`/review/${encodeURIComponent(item.id)}?captures=2`);
+      const result = await api(`/review/${encodeURIComponent(item.id)}?captures=3`);
       setImage(result.image);
       setImage2(result.image2 || "");
+      setImage3(result.image3 || "");
     } catch {
       setMessage("No se pudo abrir la captura.");
       setActive(null);
@@ -172,6 +175,7 @@ export default function ImageActivityReviewPanel() {
                   const body: Record<string, unknown> = {
                     decision,
                     supportsSecond: true,
+                    supportsThird: true,
                     reason: form.get("reason") || ""
                   };
 
@@ -199,6 +203,7 @@ export default function ImageActivityReviewPanel() {
                   setActive(null);
                   setImage("");
                   setImage2("");
+                  setImage3("");
                   setMessage("Revisión guardada.");
                   await load();
 
@@ -219,6 +224,13 @@ export default function ImageActivityReviewPanel() {
                   <>
                     <p>Captura complementaria</p>
                     <img src={image2} alt="Segunda captura pendiente" />
+                  </>
+                )}
+
+                {image3 && (
+                  <>
+                    <p>Tercera captura</p>
+                    <img src={image3} alt="Tercera captura pendiente" />
                   </>
                 )}
               </div>

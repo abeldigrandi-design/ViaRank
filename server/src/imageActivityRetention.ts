@@ -33,8 +33,10 @@ export async function purgeExpiredImageEvidence(
       data: {
         image: null,
         image2: null,
+        image3: null,
         ocrText: null,
         ocrText2: null,
+        ocrText3: null,
         evidencePurgedAt: now
       }
     });

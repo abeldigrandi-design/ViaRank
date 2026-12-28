@@ -204,12 +204,10 @@ async function readEvidence(
 
 export default function ImageActivityCard() {
   const input = useRef<HTMLInputElement>(null);
-  const input2 = useRef<HTMLInputElement>(null);
+  const target = useRef(0);
 
-  const [first, setFirst] = useState<Evidence | null>(null);
-  const [second, setSecond] = useState<Evidence | null>(null);
+  const [captures, setCaptures] = useState<Evidence[]>([]);
   const [preview, setPreview] = useState<Preview | null>(null);
-
   const [submissionId, setSubmissionId] = useState("");
   const [confirmed, setConfirmed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -233,25 +231,72 @@ export default function ImageActivityCard() {
     !parsed?.distance ||
     !parsed?.movingTime ||
     !parsed?.startDate ||
-    (second && preview?.pairMatched !== true)
+    (captures.length > 1 && preview?.pairMatched !== true)
   );
 
-  async function readPrimary(file: File) {
-    if (locked) return;
+  function choose(index: number) {
+    if (locked || !android) return;
+    target.current = index;
+    input.current?.click();
+  }
+
+  async function analyzeCaptures(items: Evidence[]): Promise<Preview> {
+    if (items.length === 1) return items[0].preview;
+
+    const result: Preview = await request(
+      "/api/activities/image/preview",
+      {
+        ocrText: items[0].text,
+        ocrText2: items[1]?.text,
+        ocrText3: items[2]?.text,
+        offsetMinutes: items[0].offsetMinutes
+      }
+    );
+
+    if (
+      result.imageCount !== items.length ||
+      typeof result.pairMatched !== "boolean"
+    ) {
+      throw new Error("Esta cantidad de capturas aún no está disponible.");
+    }
+
+    return result;
+  }
+
+  async function readCapture(file: File, index: number) {
+    if (locked || index < 0 || index > 2) return;
+
+    if (index > 0 && (
+      sent || !captures[0] || index > captures.length
+    )) return;
 
     setBusy(true);
     setConfirmed(false);
     setMessage("");
 
     try {
-      const item = await readEvidence(
-        file,
-        new Date().getTimezoneOffset()
-      );
+      const offset = index === 0
+        ? new Date().getTimezoneOffset()
+        : captures[0].offsetMinutes;
 
-      setFirst(item);
-      setSecond(null);
-      setPreview(item.preview);
+      const item = await readEvidence(file, offset);
+
+      if (index > 0 && !item.text.trim()) {
+        throw new Error("No se pudo leer esta captura.");
+      }
+
+      const next = index === 0 ? [item] : [...captures];
+
+      next[index] = item;
+
+      if (new Set(next.map(e => e.image)).size !== next.length) {
+        throw new Error("Elegí una captura diferente del mismo recorrido.");
+      }
+
+      const data = await analyzeCaptures(next);
+
+      setCaptures(next);
+      setPreview(data);
       setSubmissionId(crypto.randomUUID());
       setSent(false);
       setAttempted(false);
@@ -263,63 +308,36 @@ export default function ImageActivityCard() {
     }
   }
 
-  async function readSecondary(file: File) {
-    if (!first || locked || sent) return;
+  async function removeCapture(index: number) {
+    if (locked || sent || index === 0) return;
 
     setBusy(true);
     setConfirmed(false);
     setMessage("");
 
     try {
-      const item = await readEvidence(file, first.offsetMinutes);
+      const next = captures.filter((_, i) => i !== index);
+      const data = await analyzeCaptures(next);
 
-      if (item.image === first.image) {
-        throw new Error("Elegí una captura diferente de la misma actividad.");
-      }
-
-      if (!item.text.trim()) {
-        throw new Error("No se pudo leer la segunda captura.");
-      }
-
-      const data: Preview = await request(
-        "/api/activities/image/preview",
-        {
-          ocrText: first.text,
-          ocrText2: item.text,
-          offsetMinutes: first.offsetMinutes
-        }
-      );
-
-      if (
-        data.imageCount !== 2 ||
-        typeof data.pairMatched !== "boolean"
-      ) {
-        throw new Error("La validación de dos capturas aún no está disponible.");
-      }
-
-      setSecond(item);
+      setCaptures(next);
       setPreview(data);
       setSubmissionId(crypto.randomUUID());
     } catch (error) {
       setMessage(error instanceof Error
-        ? error.message : "No se pudo leer la segunda captura.");
+        ? error.message : "No se pudo quitar la captura.");
     } finally {
       setBusy(false);
     }
   }
 
-  function removeSecondary() {
-    if (!first || locked || sent) return;
-
-    setSecond(null);
-    setPreview(first.preview);
-    setConfirmed(false);
-    setSubmissionId(crypto.randomUUID());
-    setMessage("");
-  }
-
   async function send() {
-    if (!first || !confirmed || busy || sent || !preview) return;
+    if (
+      !captures[0] ||
+      !confirmed ||
+      busy ||
+      sent ||
+      !preview
+    ) return;
 
     setBusy(true);
     setAttempted(true);
@@ -328,16 +346,17 @@ export default function ImageActivityCard() {
     try {
       const result = await request("/api/activities/image", {
         submissionId,
-        image: first.image,
-        ocrText: first.text,
-        image2: second?.image,
-        ocrText2: second?.text,
-        offsetMinutes: first.offsetMinutes,
+        image: captures[0].image,
+        ocrText: captures[0].text,
+        image2: captures[1]?.image,
+        ocrText2: captures[1]?.text,
+        image3: captures[2]?.image,
+        ocrText3: captures[2]?.text,
+        offsetMinutes: captures[0].offsetMinutes,
         confirmedStartDate: parsed?.startDate ?? null
       });
 
       setSent(true);
-
       window.dispatchEvent(new Event("viarank-image-updated"));
 
       setMessage(
@@ -348,7 +367,7 @@ export default function ImageActivityCard() {
     } catch (error) {
       setMessage(
         (error instanceof Error ? error.message : "Error de envío.") +
-        " Reintentá el mismo envío o consultá tu historial antes de volver a cargarlo."
+        " Reintentá el mismo envío o consultá tu historial."
       );
     } finally {
       setBusy(false);
@@ -360,8 +379,8 @@ export default function ImageActivityCard() {
 
       <p>
         Seleccioná una captura donde figuren tu nombre, fecha,
-        distancia y tiempo.
-        Si falta algún dato, podés agregar otra del mismo recorrido.
+        distancia y tiempo. Si faltan datos, podés agregar
+        hasta dos capturas más de la misma actividad.
       </p>
 
       {!android && <p>Próximamente disponible para iPhone.</p>}
@@ -374,60 +393,66 @@ export default function ImageActivityCard() {
         onChange={event => {
           const file = event.target.files?.[0];
           event.target.value = "";
-          if (file) void readPrimary(file);
-        }}
-      />
-
-      <input
-        ref={input2}
-        hidden
-        type="file"
-        accept="image/*"
-        onChange={event => {
-          const file = event.target.files?.[0];
-          event.target.value = "";
-          if (file) void readSecondary(file);
+          if (file) void readCapture(file, target.current);
         }}
       />
 
       <button
         className="vr-image-wide"
         disabled={locked || !android}
-        onClick={() => input.current?.click()}
+        onClick={() => choose(0)}
       >
         {busy ? "Procesando..." :
           sent ? "Seleccionar otra actividad" :
-          first ? "Cambiar captura" : "Seleccionar imagen"}
+          captures.length ? "Cambiar captura 1" : "Seleccionar imagen"}
       </button>
 
-      {first && (
-        <div className="vr-image-previews"
+      {captures.length > 0 && (
+        <div
+          className="vr-image-previews"
           style={{
-            gridTemplateColumns: second ? "1fr 1fr" : "1fr"
+            gridTemplateColumns:
+              `repeat(${captures.length}, minmax(0, 1fr))`
           }}
         >
-          <div>
-            <p>Captura 1</p>
-            <img src={first.image} alt="Primera captura" />
-          </div>
-
-          {second && (
-            <div>
-              <p>Captura 2</p>
-              <img src={second.image} alt="Segunda captura" />
+          {captures.map((item, index) => (
+            <div key={index}>
+              <p>Captura {index + 1}</p>
+              <img src={item.image} alt={`Captura ${index + 1}`} />
             </div>
-          )}
+          ))}
         </div>
       )}
 
-      {first && pending && !second && !sent && (
+      {!sent && captures.slice(1).map((_, index) => (
+        <div className="vr-image-actions" key={index}>
+          <button
+            disabled={locked}
+            onClick={() => choose(index + 1)}
+          >
+            Cambiar {index + 2}
+          </button>
+
+          <button
+            disabled={locked}
+            onClick={() => void removeCapture(index + 1)}
+          >
+            Quitar {index + 2}
+          </button>
+        </div>
+      ))}
+
+      {captures.length > 0 &&
+       captures.length < 3 &&
+       pending &&
+       !sent && (
         <>
           <button
             className="vr-image-wide"
             disabled={locked}
-            onClick={() => input2.current?.click()}
+            onClick={() => choose(captures.length)}
           >
-            + Agregar captura complementaria
+            + Agregar captura {captures.length + 1}
           </button>
 
           <p className="vr-image-help">
@@ -435,21 +460,6 @@ export default function ImageActivityCard() {
             distancia y el mismo tiempo.
           </p>
         </>
-      )}
-
-      {second && !sent && (
-        <div className="vr-image-actions">
-          <button
-            disabled={locked}
-            onClick={() => input2.current?.click()}
-          >
-            Cambiar captura 2
-          </button>
-
-          <button disabled={locked} onClick={removeSecondary}>
-            Quitar captura 2
-          </button>
-        </div>
       )}
 
       {parsed && (
@@ -493,14 +503,14 @@ export default function ImageActivityCard() {
               ? "Coincide con tu cuenta" : "No confirmado"}
           </p>
 
-          {second && (
+          {captures.length > 1 && (
             <p style={{
               color: preview?.pairMatched === true
                 ? "#65e88a" : "#ffdf60"
             }}>
               {preview?.pairMatched === true
-                ? "✓ Las capturas coinciden."
-                : "Las capturas no coinciden. Comprobá que correspondan a la misma actividad."}
+                ? `✓ Las ${captures.length} capturas coinciden.`
+                : "Las capturas no coinciden. Revisá que correspondan a la misma actividad."}
             </p>
           )}
 
@@ -549,20 +559,19 @@ export default function ImageActivityCard() {
         </div>
       )}
 
-      {first && (
+      {captures.length > 0 && (
         <details className="vr-image-ocr">
           <summary>Ver texto leído por la IA</summary>
 
-          <pre>{second ? "CAPTURA 1\n\n" : ""}{first.detail}</pre>
-
-          {second && (
-            <pre>{"CAPTURA 2\n\n"}{second.detail}</pre>
-          )}
+          {captures.map((item, index) => (
+            <pre key={index}>
+              {`CAPTURA ${index + 1}\n\n`}{item.detail}
+            </pre>
+          ))}
         </details>
       )}
 
       {message && <p role="status">{message}</p>}
-
     </section>
   );
 }

@@ -1153,9 +1153,11 @@ model ImageActivitySubmission {
   activity    Activity?             @relation(fields: [activityId], references: [id], onDelete: SetNull)
   image       Bytes?
   image2      Bytes?
+  image3      Bytes?
   mimeType    String
   ocrText     String?
   ocrText2    String?
+  ocrText3    String?
   evidencePurgedAt DateTime?
   parsed      Json?
   status      ImageValidationStatus @default(PENDING)
