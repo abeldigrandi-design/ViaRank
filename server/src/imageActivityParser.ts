@@ -26,13 +26,11 @@ export function parseImageActivity(
 
   const uniqueDistances = [...new Set(distances)];
 
-  const distance = uniqueDistances.length === 1
+  let distance = uniqueDistances.length === 1
     ? uniqueDistances[0]
     : null;
 
-  if (distance === null || distance <= 0 || distance > 2000000) {
-    reasons.push("DISTANCIA_NO_CONFIRMADA");
-  }
+
 
   const durations = [...text.matchAll(
     /\b(\d{1,3}):([0-5]\d):([0-5]\d)\b/g
@@ -70,6 +68,58 @@ export function parseImageActivity(
     : null;
 
   if (!type) reasons.push("DEPORTE_NO_CONFIRMADO");
+
+  // RECUPERACION_IGPSPORT
+  // Solo variantes observadas y corroboradas por velocidad media.
+  if (
+    uniqueDistances.length === 0 &&
+    type === "RIDE" &&
+    movingTime && movingTime <= 604800 &&
+    /\btiempo[.\s]+grabacion\b/.test(text) &&
+    /\bvel[.\s]+med[.\s]+tot\b/.test(text)
+  ) {
+    const recovered = [...new Set(
+      [...text.matchAll(
+        /^[ \t]*igpsport[ \t]*\r?\n[ \t]*(\d{1,4}[.,]\d{1,3})[ \t]*(?:\.n|um)[ \t]*\r?$/gm
+      )].map(m => Number(m[1].replace(",", ".")) * 1000)
+    )];
+
+    const speeds = [...new Set(
+      [...text.matchAll(
+        /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*km\s*\/\s*h\b/g
+      )].map(m => Number(m[1].replace(",", ".")))
+    )];
+
+    const maximums = [...new Set(
+      [...text.matchAll(
+        /\bvelocidad\s+max(?:ima)?\.?\s*(\d+(?:[.,]\d+)?)\s*km\s*\/\s*h\b/g
+      )].map(m => Number(m[1].replace(",", ".")))
+    )];
+
+    const averages = speeds.filter(v => !maximums.includes(v));
+
+    if (
+      recovered.length === 1 &&
+      maximums.length === 1 &&
+      averages.length === 1 &&
+      averages[0] > 0 &&
+      averages[0] <= maximums[0] &&
+      recovered[0] > 0 &&
+      recovered[0] <= 2000000
+    ) {
+      const expected = recovered[0] / movingTime * 3.6;
+      const tolerance = Math.max(0.12, averages[0] * 0.01);
+
+      if (Math.abs(expected - averages[0]) <= tolerance) {
+        distance = recovered[0];
+      }
+    }
+  }
+
+  if (distance === null || distance <= 0 || distance > 2000000) {
+    reasons.push("DISTANCIA_NO_CONFIRMADA");
+  }
+
 
   let startDate: string | null = null;
   let inferredYear = false;
