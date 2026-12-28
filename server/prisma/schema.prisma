@@ -37,6 +37,7 @@ enum Sex {
 }
 
 enum ActivitySource {
+  IMAGEN
   STRAVA
   GOOGLE_HEALTH
   RIDE_WITH_GPS
@@ -46,6 +47,7 @@ enum ActivitySource {
 }
 
 model User {
+  imageActivitySubmissions ImageActivitySubmission[]
   intervalsConnection IntervalsConnection?
   id            String  @id @default(cuid())
   stravaId      String? @unique
@@ -116,6 +118,7 @@ model PendingEmailVerification {
 }
 
 model Activity {
+  imageSubmission ImageActivitySubmission?
   id            String         @id @default(cuid())
   externalId    String?
   source        ActivitySource @default(STRAVA)
@@ -1133,4 +1136,31 @@ model IntervalsConnection {
   connectedAt DateTime @default(now())
   updatedAt   DateTime @updatedAt
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+
+enum ImageValidationStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model ImageActivitySubmission {
+  id          String                @id @default(cuid())
+  userId      String
+  user        User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
+  activityId  String?               @unique
+  activity    Activity?             @relation(fields: [activityId], references: [id], onDelete: SetNull)
+  image       Bytes
+  mimeType    String
+  ocrText     String
+  parsed      Json?
+  status      ImageValidationStatus @default(PENDING)
+  reason      String?
+  reviewedBy  String?
+  reviewedAt  DateTime?
+  createdAt   DateTime              @default(now())
+
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
 }

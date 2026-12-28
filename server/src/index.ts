@@ -1,3 +1,4 @@
+import { registerImageActivityRoutes } from "./imageActivityRoutes.js";
 import { registerIntervalsRoutes } from "./intervalsRoutes.js";
 import { ensureAgendaDeportivaTable } from "./agendaDeportivaMigration.js";
 import { createAgendaDeportivaRoutes } from "./agendaDeportivaRoutes.js";
@@ -3731,6 +3732,8 @@ app.post("/api/activities/health-connect", async (req, res) => {
     });
   }
 });
+
+registerImageActivityRoutes(app, prisma, getAuthenticatedUserId);
 
 app.post(
   "/api/activities/viarank",
