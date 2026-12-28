@@ -521,7 +521,19 @@ promoteConfiguredUser().catch((error) => {
 
 app.use(cors());
 
-app.use(express.json({ limit: "1mb" }));
+const standardJson = express.json({ limit: "1mb" });
+const imageJson = express.json({ limit: "2mb" });
+
+app.use((req, res, next) => {
+  if (
+    req.method === "POST" &&
+    (req.path === "/api/activities/image" ||
+     req.path === "/api/activities/image/")
+  ) {
+    return imageJson(req, res, next);
+  }
+  return standardJson(req, res, next);
+});
 const agendaDeportivaReady = ensureAgendaDeportivaTable(prisma)
   .then(() => true)
   .catch((error) => {

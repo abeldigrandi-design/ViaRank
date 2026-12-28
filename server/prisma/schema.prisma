@@ -1151,9 +1151,12 @@ model ImageActivitySubmission {
   user        User                  @relation(fields: [userId], references: [id], onDelete: Cascade)
   activityId  String?               @unique
   activity    Activity?             @relation(fields: [activityId], references: [id], onDelete: SetNull)
-  image       Bytes
+  image       Bytes?
+  image2      Bytes?
   mimeType    String
-  ocrText     String
+  ocrText     String?
+  ocrText2    String?
+  evidencePurgedAt DateTime?
   parsed      Json?
   status      ImageValidationStatus @default(PENDING)
   reason      String?
@@ -1163,4 +1166,5 @@ model ImageActivitySubmission {
 
   @@index([userId, createdAt])
   @@index([status, createdAt])
+  @@index([status, reviewedAt])
 }

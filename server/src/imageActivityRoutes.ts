@@ -1,15 +1,41 @@
 import type { Express, Request } from "express";
 import type { PrismaClient } from "@prisma/client";
-import { parseImageActivity, normalizeText } from "./imageActivityParser.js";
+import { inspectImageEvidence } from "./imageActivityEvidence.js";
+import { purgeExpiredImageEvidence } from "./imageActivityRetention.js";
 
 export function registerImageActivityRoutes(
   app: Express,
   prisma: PrismaClient,
   authenticate: (req: Request) => string | null | undefined
 ) {
+  let nextCleanup = 0;
+
+  function scheduleCleanup() {
+    if (Date.now() < nextCleanup) return;
+    nextCleanup = Date.now() + 24 * 60 * 60 * 1000;
+
+    void purgeExpiredImageEvidence(prisma)
+      .then(count => {
+        if (count > 0) {
+          console.log("Evidencias vencidas eliminadas:", count);
+        }
+        if (count >= 1000) {
+          nextCleanup = Date.now() + 60 * 60 * 1000;
+        }
+      })
+      .catch(error => {
+        console.error("Error limpiando evidencias:", error);
+        nextCleanup = Date.now() + 60 * 60 * 1000;
+      });
+  }
+
+  setTimeout(scheduleCleanup, 60000).unref();
+  setInterval(scheduleCleanup, 3600000).unref();
+
   async function getUser(req: Request) {
     const id = authenticate(req);
     if (!id) return null;
+    scheduleCleanup();
 
     return prisma.user.findFirst({
       where: { id, isActive: true },
@@ -35,36 +61,23 @@ export function registerImageActivityRoutes(
       offset < -840 || offset > 840
     ) return null;
 
-    return { text: body.ocrText, offset };
+    const secondText = body.ocrText2 ?? null;
+
+    if (
+      secondText !== null &&
+      (typeof secondText !== "string" ||
+       !secondText.trim() ||
+       secondText.length > 16000)
+    ) return null;
+
+    return { text: body.ocrText, secondText, offset };
   }
 
-  function inspect(text: string, offset: number, user: {
+  function inspect(text: string, secondText: string | null, offset: number, user: {
     firstName: string;
     lastName: string;
   }) {
-    const parsed = parseImageActivity(text, offset);
-
-    const compact = (value: string) =>
-      normalizeText(value).replace(/[^a-z0-9]/g, "");
-
-    const first = compact(user.firstName);
-    const last = compact(user.lastName);
-    const visible = compact(text);
-
-    const ownerMatched = Boolean(
-      first && last && (
-        visible.includes(first + last) ||
-        visible.includes(last + first)
-      )
-    );
-
-    const reasons = [...parsed.reasons];
-
-    if (!ownerMatched) {
-      reasons.push("TITULAR_NO_CONFIRMADO");
-    }
-
-    return { ...parsed, ownerMatched, reasons };
+    return inspectImageEvidence(text, secondText, offset, user);
   }
 
   app.post("/api/activities/image/preview", async (req, res) => {
@@ -75,11 +88,35 @@ export function registerImageActivityRoutes(
       const input = readText(req.body);
       if (!input) return res.status(400).json({ error: "Datos no validos" });
 
-      return res.json(inspect(input.text, input.offset, user));
+      return res.json(inspect(input.text, input.secondText, input.offset, user));
     } catch {
       return res.status(500).json({ error: "No se pudo analizar la lectura" });
     }
   });
+
+  function decodeJpeg(image: unknown): Buffer | null {
+    if (
+      typeof image !== "string" ||
+      !image.startsWith("data:image/jpeg;base64,") ||
+      image.length > 820000
+    ) return null;
+
+    const encoded = image.slice("data:image/jpeg;base64,".length);
+
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) return null;
+
+    const bytes = Buffer.from(encoded, "base64");
+
+    if (
+      bytes.length < 4 ||
+      bytes.length > 600000 ||
+      bytes[0] !== 255 ||
+      bytes[1] !== 216 ||
+      bytes[2] !== 255
+    ) return null;
+
+    return bytes;
+  }
 
   app.post("/api/activities/image", async (req, res) => {
     try {
@@ -87,34 +124,33 @@ export function registerImageActivityRoutes(
       if (!user) return res.status(401).json({ error: "Ingresa nuevamente" });
 
       const input = readText(req.body);
-      const { image, submissionId, confirmedStartDate } = req.body || {};
+      const { image, image2, submissionId, confirmedStartDate } = req.body || {};
 
       if (
         !input ||
         typeof submissionId !== "string" ||
-        !/^[a-f0-9-]{36}$/i.test(submissionId) ||
-        typeof image !== "string" ||
-        !image.startsWith("data:image/jpeg;base64,") ||
-        image.length > 820000
+        !/^[a-f0-9-]{36}$/i.test(submissionId)
       ) {
         return res.status(400).json({ error: "Imagen o datos no validos" });
       }
 
-      const encoded = image.slice("data:image/jpeg;base64,".length);
-
-      if (!/^[A-Za-z0-9+/]+={0,2}$/.test(encoded)) {
-        return res.status(400).json({ error: "Imagen no valida" });
-      }
-
-      const bytes = Buffer.from(encoded, "base64");
+      const bytes = decodeJpeg(image);
+      const bytes2 = image2 == null ? null : decodeJpeg(image2);
 
       if (
-        bytes.length < 4 ||
-        bytes.length > 600000 ||
-        bytes[0] !== 255 || bytes[1] !== 216 || bytes[2] !== 255
+        !bytes ||
+        (image2 != null && !bytes2) ||
+        ((image2 != null) !== (input.secondText !== null))
       ) {
-        return res.status(400).json({ error: "Imagen JPEG no valida" });
+        return res.status(400).json({ error: "Capturas no validas" });
       }
+
+      if (bytes2 && bytes.equals(bytes2)) {
+        return res.status(400).json({
+          error: "Las dos capturas son iguales"
+        });
+      }
+
 
       const id = `${user.id}:${submissionId}`;
 
@@ -125,7 +161,7 @@ export function registerImageActivityRoutes(
 
       if (existing) return res.json(existing);
 
-      const data = inspect(input.text, input.offset, user);
+      const data = inspect(input.text, input.secondText, input.offset, user);
 
       if (confirmedStartDate !== data.startDate || !data.startDate) {
         data.reasons.push("FECHA_PENDIENTE_DE_CONFIRMACION");
@@ -137,8 +173,10 @@ export function registerImageActivityRoutes(
             id,
             userId: user.id,
             image: bytes,
+            image2: bytes2,
             mimeType: "image/jpeg",
             ocrText: input.text,
+            ocrText2: input.secondText,
             parsed: data,
             reason: data.reasons.join(",") || null,
           },
@@ -311,16 +349,26 @@ export function registerImageActivityRoutes(
           id: String(req.params.id),
           status: "PENDING"
         },
-        select: { image: true }
+        select: { image: true, image2: true }
       });
 
-      if (!item) return res.sendStatus(404);
+      if (!item || !item.image) return res.sendStatus(404);
+
+      if (item.image2 && req.query.captures !== "2") {
+        return res.status(409).json({
+          error: "Actualiza ViaRank para revisar las dos capturas"
+        });
+      }
 
       res.set("Cache-Control", "no-store");
 
       return res.json({
         image: "data:image/jpeg;base64," +
-          Buffer.from(item.image).toString("base64")
+          Buffer.from(item.image).toString("base64"),
+        image2: item.image2
+          ? "data:image/jpeg;base64," +
+            Buffer.from(item.image2).toString("base64")
+          : null
       });
 
     } catch {
@@ -344,10 +392,16 @@ export function registerImageActivityRoutes(
           id: String(req.params.id),
           status: "PENDING"
         },
-        select: { id: true, userId: true, parsed: true }
+        select: { id: true, userId: true, parsed: true, image2: true }
       });
 
       if (!item) return res.sendStatus(404);
+
+      if (item.image2 && req.body?.supportsSecond !== true) {
+        return res.status(409).json({
+          error: "Actualiza ViaRank para revisar las dos capturas"
+        });
+      }
 
       const { decision, type, distance, movingTime, startDate } =
         req.body || {};

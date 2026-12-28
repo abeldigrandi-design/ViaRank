@@ -287,7 +287,29 @@ export function parseImageActivity(
     }
   }
 
-  if (!startDate) reasons.push("FECHA_NO_CONFIRMADA");
+  const numericKeys = new Set(
+    [...text.matchAll(
+      /\b(\d{1,2})[\/.-](\d{1,2})[\/.-](20\d{2})[\s,@]*(\d{1,2}):(\d{2})\b/g
+    )].map(m => m.slice(1).map(Number).join("|"))
+  );
+
+  const shortKeys = new Set(
+    [...text.matchAll(
+      /\b(\d{1,2})\s+(ene|feb|mar|abr|may|jun|jul|ago|sep|oct|nov|dic)\.?(?:\s+(20\d{2}))?\s*[@,]?\s*(\d{1,2}):(\d{2})\b/g
+    )].map(m => m.slice(1).join("|"))
+  );
+
+  const dateAmbiguous =
+    numericKeys.size > 1 ||
+    shortKeys.size > 1 ||
+    distinctLongDates.size > 1 ||
+    [numericKeys.size, shortKeys.size, distinctLongDates.size]
+      .filter(n => n > 0).length > 1;
+
+  if ((!startDate || dateAmbiguous) &&
+      !reasons.includes("FECHA_NO_CONFIRMADA")) {
+    reasons.push("FECHA_NO_CONFIRMADA");
+  }
 
   const averageSpeed =
     distance && movingTime ? distance / movingTime : null;
@@ -302,6 +324,8 @@ export function parseImageActivity(
     movingTime,
     startDate,
     inferredYear,
+    sportAmbiguous: foundSports.length > 1,
+    dateAmbiguous,
     averageSpeed,
     reasons,
   };
