@@ -40,16 +40,26 @@ export function parseImageActivity(
 
   const uniqueDurations = [...new Set(durations)];
 
-  const movingTime = uniqueDurations.length === 1
-    ? uniqueDurations[0]
+  const approximateDurations = uniqueDurations.length === 0
+    ? [...new Set([...text.matchAll(
+        /^[ \t]*(?:duracion|duration|tiempo en movimiento|moving time)[ \t]*:?[ \t]*(?:\r?\n[ \t]*)?(\d{1,3})[ \t]*h[ \t]*([0-5]?\d)[ \t]*min[ \t]*\r?$/gm
+      )].map(m => Number(m[1]) * 3600 + Number(m[2]) * 60))]
+    : [];
+
+  const approximateTime = approximateDurations.length === 1
+    ? approximateDurations[0]
     : null;
 
-  if (!movingTime || movingTime > 604800) {
+  const movingTime = uniqueDurations.length === 1
+    ? uniqueDurations[0]
+    : approximateTime;
+
+  if (!movingTime || movingTime > 604800 || approximateTime !== null) {
     reasons.push("TIEMPO_NO_CONFIRMADO");
   }
 
   const sports: [ImageSport, RegExp][] = [
-    ["RIDE", /\b(ciclismo|cycling|bicicleta|bike|biking|mtb)\b/],
+    ["RIDE", /\b(ciclismo|ciclistas?|cycling|bicicleta|bike|biking|mtb)\b/],
     ["RUN", /\b(carrera|running|trote)\b/],
     ["WALK", /\b(caminata|walking)\b/],
     ["HIKE", /\b(senderismo|hiking|trekking)\b/],
@@ -95,7 +105,7 @@ export function parseImageActivity(
   ) {
     const recovered = [...new Set(
       [...text.matchAll(
-        /^[ \t]*igpsport[ \t]*\r?\n[ \t]*(\d{1,4}[.,]\d{1,3})[ \t]*(?:\.n|um)[ \t]*\r?$/gm
+        /^[ \t]*igpsport[ \t]*\r?\n[ \t]*(\d{1,4}[.,]\d{1,3})[ \t]*(?:\.n|um|\.m|m)[ \t]*\r?$/gm
       )].map(m => Number(m[1].replace(",", ".")) * 1000)
     )];
 
