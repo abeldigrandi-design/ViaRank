@@ -11,7 +11,7 @@ import dotenv from "dotenv";
 import { Prisma, PrismaClient, TravelModuleType } from "@prisma/client";
 import jwt from "jsonwebtoken";
 import bcrypt from "bcryptjs";
-import { randomBytes, randomInt } from "node:crypto";
+import { randomBytes, randomInt, createHmac } from "node:crypto";
 dotenv.config();
 
 const app = express();
@@ -534,6 +534,56 @@ app.use((req, res, next) => {
   }
   return standardJson(req, res, next);
 });
+
+/* VIARANK_ACCOUNT_STATUS_GUARD
+   Bloquea cuentas desactivadas incluso con tokens existentes.
+*/
+app.use(async (req, res, next) => {
+  const authorization = req.headers.authorization;
+
+  if (!authorization?.startsWith("Bearer ")) {
+    return next();
+  }
+
+  const userId = getAuthenticatedUserId(req);
+
+  if (!userId) {
+    return next();
+  }
+
+  try {
+    const account = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { isActive: true, authVersion: true },
+    });
+
+    if (!account || !account.isActive) {
+      return res.status(403).json({
+        error: "Cuenta desactivada. Contact├í al administrador de ViaRank.",
+      });
+    }
+
+    const decoded = jwt.decode(authorization.slice(7));
+    const tokenVersion =
+      decoded && typeof decoded === "object"
+        ? (decoded.authVersion ?? 0)
+        : -1;
+
+    if (tokenVersion !== account.authVersion) {
+      return res.status(401).json({
+        error: "Tu sesion fue invalidada. Ingresa nuevamente.",
+      });
+    }
+
+    return next();
+  } catch (error) {
+    console.error("Error verificando estado de cuenta:", error);
+    return res.status(503).json({
+      error: "No se pudo verificar el estado de la cuenta.",
+    });
+  }
+});
+
 const agendaDeportivaReady = ensureAgendaDeportivaTable(prisma)
   .then(() => true)
   .catch((error) => {
@@ -597,42 +647,6 @@ function getAuthenticatedUserId(
   }
 }
 
-/* VIARANK_ACCOUNT_STATUS_GUARD
-   Bloquea cuentas desactivadas incluso con tokens existentes.
-*/
-app.use(async (req, res, next) => {
-  const authorization = req.headers.authorization;
-
-  if (!authorization?.startsWith("Bearer ")) {
-    return next();
-  }
-
-  const userId = getAuthenticatedUserId(req);
-
-  if (!userId) {
-    return next();
-  }
-
-  try {
-    const account = await prisma.user.findUnique({
-      where: { id: userId },
-      select: { isActive: true },
-    });
-
-    if (!account || !account.isActive) {
-      return res.status(403).json({
-        error: "Cuenta desactivada. Contact├í al administrador de ViaRank.",
-      });
-    }
-
-    return next();
-  } catch (error) {
-    console.error("Error verificando estado de cuenta:", error);
-    return res.status(503).json({
-      error: "No se pudo verificar el estado de la cuenta.",
-    });
-  }
-});
 /* =========================================================
    RUTA PRINCIPAL
 ========================================================= */
@@ -657,172 +671,201 @@ app.get("/api/health", (_req, res) => {
    REGISTRO / ACCESO POR EMAIL
 ========================================================= */
 
+const registrationEmailLimiter = rateLimit({
+  windowMs: 30 * 60 * 1000,
+  limit: 3,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: req =>
+    String(req.body?.email || "").trim().toLowerCase().slice(0, 254),
+  message: { error: "Demasiadas solicitudes. Espera 30 minutos." },
+});
+
+const registrationGlobalLimiter = rateLimit({
+  windowMs: 24 * 60 * 60 * 1000,
+  limit: 200,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: () => "registration-email",
+  message: { error: "Limite temporal de correos alcanzado." },
+});
+
 app.post(
   "/api/auth/request-code",
+  registrationEmailLimiter,
+  registrationGlobalLimiter,
   async (req, res) => {
     try {
-      const firstName =
-        String(req.body.firstName || "").trim();
+      const purpose = String(req.body.purpose || "register");
+      const email = String(req.body.email || "").trim().toLowerCase();
+      let firstName = String(req.body.firstName || "").trim();
+      let lastName = String(req.body.lastName || "").trim();
 
-      const lastName =
-        String(req.body.lastName || "").trim();
-
-      const email =
-        String(req.body.email || "")
-          .trim()
-          .toLowerCase();
-
-      const sex =
-        String(req.body.sex || "")
-          .trim()
-          .toUpperCase();
-
-      if (!email) {
-        return res.status(400).json({
-          error: "El email es obligatorio",
-        });
-      }
-
-      const emailRegex =
-        /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-      if (!emailRegex.test(email)) {
-        return res.status(400).json({
-          error: "El email no es v├ílido",
-        });
-      }
+      const rawSex = String(req.body.sex || "").trim().toUpperCase();
+      let sex: "MALE" | "FEMALE" | null =
+        rawSex === "MALE" || rawSex === "FEMALE" ? rawSex : null;
 
       if (
-        sex &&
-        sex !== "MALE" &&
-        sex !== "FEMALE"
+        !["register", "reset", "confirm"].includes(purpose) ||
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
       ) {
-        return res.status(400).json({
-          error: "El sexo seleccionado no es v├ílido",
-        });
+        return res.status(400).json({ error: "Revisa el correo" });
       }
 
-      const existingUser =
-        await prisma.user.findUnique({
-          where: { email },
-        });
-
-      const existingPending =
-        await prisma.pendingEmailVerification.findUnique({
-          where: { email },
-        });
-
-      if (
-        existingPending &&
-        Date.now() -
-          existingPending.updatedAt.getTime() <
-          60 * 1000
-      ) {
-        return res.status(429).json({
-          error:
-            "Esper├í 60 segundos antes de solicitar otro c├│digo",
-        });
-      }
-
-      if (
-        !existingUser &&
-        (!firstName || !lastName || !sex)
-      ) {
-        return res.status(400).json({
-          error:
-            "Nombre, apellido y sexo son obligatorios para registrarse",
-        });
-      }
-
-      if (
-        existingUser &&
-        !existingUser.sex &&
-        !sex
-      ) {
-        return res.status(400).json({
-          error:
-            "Seleccion├í sexo para completar tu perfil",
-        });
-      }
-
-      const code =
-        String(
-          Math.floor(
-            100000 +
-              Math.random() * 900000
-          )
-        );
-
-      const expiresAt =
-        new Date(
-          Date.now() +
-            10 * 60 * 1000
-        );
-
-      await prisma.pendingEmailVerification.upsert({
+      const existingUser = await prisma.user.findUnique({
         where: { email },
-
-        update: {
-          firstName:
-            existingUser?.firstName ||
-            firstName,
-
-          lastName:
-            existingUser?.lastName ||
-            lastName,
-
-          sex:
-            existingUser?.sex ||
-            (sex === "MALE" || sex === "FEMALE"
-              ? sex
-              : null),
-
-          code,
-          expiresAt,
-          attempts: 0,
-        },
-
-        create: {
-          email,
-
-          firstName:
-            existingUser?.firstName ||
-            firstName,
-
-          lastName:
-            existingUser?.lastName ||
-            lastName,
-
-          sex:
-            existingUser?.sex ||
-            (sex === "MALE" || sex === "FEMALE"
-              ? sex
-              : null),
-
-          code,
-          expiresAt,
-          attempts: 0,
-        },
       });
 
-      console.log(
-        `C├│digo ViaRank para ${email}: ${code}`
-      );
+      const genericMessage =
+        "Si tu correo esta verificado, recibiras un codigo.";
+
+      if (purpose === "register") {
+        if (!firstName || !lastName || !sex) {
+          return res.status(400).json({
+            error: "Completa los datos del registro",
+          });
+        }
+
+        if (existingUser) {
+          return res.status(409).json({
+            error: "Ya existe una cuenta con este email",
+          });
+        }
+      } else {
+        if (purpose === "reset" && (
+          !existingUser ||
+          !existingUser.isActive ||
+          !existingUser.emailVerified ||
+          existingUser.recoveryEmail !== email
+        )) {
+          return res.json({
+            success: true,
+            message: genericMessage,
+          });
+        }
+
+        if (!existingUser || !existingUser.isActive) {
+          return res.status(403).json({
+            error: "No se pudo confirmar la cuenta",
+          });
+        }
+
+        if (purpose === "confirm") {
+          const pin = String(req.body.pin || "").trim();
+
+          if (
+            getAuthenticatedUserId(req) !== existingUser.id ||
+            !existingUser.pinHash ||
+            !/^\d{4}$/.test(pin) ||
+            !(await bcrypt.compare(pin, existingUser.pinHash))
+          ) {
+            return res.status(403).json({
+              error: "No se pudo confirmar la identidad",
+            });
+          }
+        }
+
+        firstName = existingUser.firstName;
+        lastName = existingUser.lastName;
+        sex = existingUser.sex;
+      }
+
+      const context = purpose === "register"
+        ? ["register", email]
+        : [purpose, email, existingUser!.id, existingUser!.pinHash || ""];
+
+      const brevoApiKey = process.env.BREVO_API_KEY;
+      const secret = process.env.JWT_SECRET;
+
+      if (!brevoApiKey || !secret) {
+        throw new Error("Servicio de verificacion no configurado");
+      }
+
+      const code = String(randomInt(1000, 10000));
+      const nonce = randomBytes(16).toString("hex");
+
+      const digest = createHmac("sha256", secret)
+        .update(JSON.stringify([...context, nonce, code]))
+        .digest("hex");
+
+      const storedCode = `vr2.${purpose}.${nonce}.${digest}`;
+
+      const values = {
+        firstName,
+        lastName,
+        sex,
+        code: storedCode,
+        expiresAt: new Date(Date.now() + 10 * 60 * 1000),
+        attempts: 0,
+      };
+
+      const updated = await prisma.pendingEmailVerification.updateMany({
+        where: {
+          email,
+          updatedAt: { lte: new Date(Date.now() - 60000) },
+        },
+        data: values,
+      });
+
+      if (updated.count === 0) {
+        try {
+          await prisma.pendingEmailVerification.create({
+            data: { email, ...values },
+          });
+        } catch (error) {
+          if (
+            error instanceof Prisma.PrismaClientKnownRequestError &&
+            error.code === "P2002"
+          ) {
+            return res.status(429).json({
+              error: "Espera 60 segundos antes de solicitar otro codigo",
+            });
+          }
+          throw error;
+        }
+      }
+
+      const response = await fetch(
+        "https://api.brevo.com/v3/smtp/email",
+        {
+          method: "POST",
+          headers: {
+            "api-key": brevoApiKey,
+            "Content-Type": "application/json",
+            "accept": "application/json",
+          },
+          body: JSON.stringify({
+            sender: {
+              name: "ViaRank",
+              email: "viarank.app@gmail.com",
+            },
+            to: [{ email }],
+            subject: "ViaRank - Verifica tu correo",
+            htmlContent:
+              `<h2>ViaRank</h2><p>Tu codigo de verificacion es:</p><h1>${code}</h1><p>Vence en 10 minutos.</p><p>Si no solicitaste este codigo, ignora este correo.</p>`,
+          }),
+          signal: AbortSignal.timeout(15000),
+        }
+      ).catch(() => null);
+
+      if (!response || !response.ok) {
+        await prisma.pendingEmailVerification.deleteMany({
+          where: { email, code: storedCode },
+        });
+
+        return res.status(502).json({
+          error: "No se pudo enviar el correo. Intenta nuevamente.",
+        });
+      }
 
       return res.json({
         success: true,
-        message:
-          "C├│digo de verificaci├│n generado",
+        message: purpose === "reset" ? genericMessage : "Codigo enviado a tu correo",
       });
-    } catch (error) {
-      console.error(
-        "Error generando c├│digo de email:",
-        error
-      );
-
+    } catch {
       return res.status(500).json({
-        error:
-          "No se pudo generar el c├│digo de verificaci├│n",
+        error: "No se pudo solicitar el codigo",
       });
     }
   }
@@ -831,136 +874,167 @@ app.post(
   "/api/auth/register",
   async (req, res) => {
     try {
-      const firstName =
-        String(req.body.firstName || "").trim();
-
-      const lastName =
-        String(req.body.lastName || "").trim();
-
-      const email =
-        String(req.body.email || "")
-          .trim()
-          .toLowerCase();
-
-      const sex =
-        String(req.body.sex || "")
-          .trim()
-          .toUpperCase();
-
-      const termsAccepted = req.body.termsAccepted === true;
-
-      const isAdult = req.body.isAdult === true;
-
+      const firstName = String(req.body.firstName || "").trim();
+      const lastName = String(req.body.lastName || "").trim();
+      const email = String(req.body.email || "").trim().toLowerCase();
+      const sex = String(req.body.sex || "").trim().toUpperCase();
+      const pin = String(req.body.pin || "").trim();
+      const code = String(req.body.code || "").trim();
       const termsAcceptedVersion = String(req.body.termsAcceptedVersion || "");
+      const verifyOnly = req.body.verifyOnly === true;
 
-      const pin =
-        String(req.body.pin || "").trim();
-
-      if (!firstName || !lastName || !email || !sex || !pin) {
+      if (
+        !firstName || !lastName ||
+        email.length > 254 ||
+        !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) ||
+        (sex !== "MALE" && sex !== "FEMALE") ||
+        (!verifyOnly && !/^\d{4}$/.test(pin))
+      ) {
         return res.status(400).json({
-          error:
-            "Nombre, apellido, sexo, email y PIN son obligatorios",
+          error: "Revisa los datos del registro y el PIN de 4 numeros",
         });
       }
 
-      const emailRegex =
-        /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-
-      if (!emailRegex.test(email)) {
+      if (!/^\d{4}$/.test(code)) {
         return res.status(400).json({
-          error: "El email no es v├ílido",
+          error: "Ingresa el codigo de 4 numeros enviado a tu correo",
         });
       }
 
       if (
-        sex !== "MALE" &&
-        sex !== "FEMALE"
+        req.body.termsAccepted !== true ||
+        req.body.isAdult !== true ||
+        termsAcceptedVersion !== "2026-10-30"
       ) {
         return res.status(400).json({
-          error:
-            "El sexo seleccionado no es v├ílido",
+          error: "Debes aceptar los Terminos y Condiciones vigentes",
         });
       }
 
-      if (!/^\d{4}$/.test(pin)) {
+      const pending = await prisma.pendingEmailVerification.findUnique({
+        where: { email },
+      });
+
+      if (
+        !pending ||
+        !pending.code.startsWith("vr2.register.") ||
+        pending.expiresAt <= new Date() ||
+        pending.attempts >= 5
+      ) {
         return res.status(400).json({
-          error:
-            "El PIN debe tener exactamente 4 n├║meros",
-        });
-      }
-      if (!termsAccepted || !isAdult || termsAcceptedVersion !== "2026-10-30") {
-        return res.status(400).json({
-          error: "DebÔö£┬«s aceptar los TÔö£┬«rminos y Condiciones vigentes de ViaRank.",
+          error: "Solicita un nuevo codigo de verificacion",
         });
       }
 
-      const pinHash =
+      const secret = process.env.JWT_SECRET;
 
-        await bcrypt.hash(pin, 12);
-
-      const existingUser =
-        await prisma.user.findUnique({
-          where: { email },
-        });
-
-      if (existingUser) {
-        return res.status(409).json({
-          error:
-            "Ya existe una cuenta con este email",
-        });
+      if (!secret) {
+        throw new Error("Verificacion no configurada");
       }
 
-      const user =
-        await prisma.user.create({
+      const parts = pending.code.split(".");
+      const nonce = parts[2];
+
+      const digest = createHmac("sha256", secret)
+        .update(JSON.stringify(["register", email, nonce, code]))
+        .digest("hex");
+
+      if (pending.code !== `vr2.register.${nonce}.${digest}`) {
+        await prisma.pendingEmailVerification.updateMany({
+          where: {
+            id: pending.id,
+            code: pending.code,
+            attempts: { lt: 5 },
+            expiresAt: { gt: new Date() },
+          },
           data: {
-            firstName,
-            lastName,
-            email,
-            emailVerified: false,
-            pinHash,
-            termsAcceptedAt: new Date(),
-            termsAcceptedVersion,
-            sex:
-              sex === "MALE"
-                ? "MALE"
-                : "FEMALE",
+            attempts: { increment: 1 },
           },
         });
 
-      const refreshToken =
-        randomBytes(48).toString("hex");
+        return res.status(400).json({
+          error: "Codigo incorrecto",
+        });
+      }
 
-      const sessionExpiresAt =
-        new Date();
+      if (
+        pending.firstName !== firstName ||
+        pending.lastName !== lastName ||
+        pending.sex !== sex
+      ) {
+        return res.status(400).json({
+          error: "Los datos cambiaron. Solicita otro codigo.",
+        });
+      }
+
+      if (verifyOnly) {
+        return res.json({
+          success: true,
+          codeVerified: true,
+        });
+      }
+
+      const pinHash = await bcrypt.hash(pin, 12);
+      const refreshToken = randomBytes(48).toString("hex");
+      const sessionExpiresAt = new Date();
 
       sessionExpiresAt.setFullYear(
         sessionExpiresAt.getFullYear() + 1
       );
 
-      await prisma.userSession.create({
-        data: {
-          userId: user.id,
-          refreshToken,
-          expiresAt: sessionExpiresAt,
-        },
+      const user = await prisma.$transaction(async tx => {
+        const consumed = await tx.pendingEmailVerification.deleteMany({
+          where: {
+            id: pending.id,
+            code: pending.code,
+            attempts: { lt: 5 },
+            expiresAt: { gt: new Date() },
+          },
+        });
+
+        if (consumed.count !== 1) return null;
+
+        const created = await tx.user.create({
+          data: {
+            firstName,
+            lastName,
+            email,
+            emailVerified: true,
+            recoveryEmail: email,
+            pinHash,
+            termsAcceptedAt: new Date(),
+            termsAcceptedVersion,
+            sex: sex === "MALE" ? "MALE" : "FEMALE",
+          },
+        });
+
+        await tx.userSession.create({
+          data: {
+            userId: created.id,
+            refreshToken,
+            expiresAt: sessionExpiresAt,
+          },
+        });
+
+        return created;
       });
 
-      const authToken =
-        jwt.sign(
-          {
-            userId: user.id,
-          },
-          JWT_SECRET,
-          {
-            expiresIn: "7d",
-          }
-        );
+      if (!user) {
+        return res.status(400).json({
+          error: "El codigo ya no es valido",
+        });
+      }
+
+      const authToken = jwt.sign(
+        { userId: user.id, authVersion: user.authVersion },
+        JWT_SECRET,
+        { expiresIn: "7d" }
+      );
 
       return res.status(201).json({
         success: true,
         authToken,
         refreshToken,
-
         user: {
           id: user.id,
           firstName: user.firstName,
@@ -968,29 +1042,44 @@ app.post(
           email: user.email,
           sex: user.sex,
           role: user.role,
-          profilePicture:
-            user.profilePicture,
+          profilePicture: user.profilePicture,
           city: user.city,
           country: user.country,
         },
       });
     } catch (error) {
-      console.error(
-        "Error registrando usuario:",
-        error
-      );
+      if (
+        error instanceof Prisma.PrismaClientKnownRequestError &&
+        error.code === "P2002"
+      ) {
+        return res.status(409).json({
+          error: "Ya existe una cuenta con este email",
+        });
+      }
 
       return res.status(500).json({
-        error:
-          "No se pudo crear la cuenta",
+        error: "No se pudo crear la cuenta",
       });
     }
   }
 );
 
+const pinAccountLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: req =>
+    String(req.body?.email || "").trim().toLowerCase().slice(0, 254),
+  message: {
+    error: "Demasiados intentos. Espera 15 minutos.",
+  },
+});
+
 app.post(
   "/api/auth/login-pin",
   pinLoginLimiter,
+  pinAccountLimiter,
   async (req, res) => {
     try {
       const email =
@@ -1035,7 +1124,7 @@ app.post(
         pinCorrecto =
           await bcrypt.compare(pin, user.pinHash);
       } else {
-        pinCorrecto = pin === "1234";
+        pinCorrecto = false;
       }
 
       if (!pinCorrecto) {
@@ -1056,13 +1145,14 @@ app.post(
       await prisma.userSession.create({
         data: {
           userId: user.id,
+          authVersion: user.authVersion,
           refreshToken,
           expiresAt: sessionExpiresAt,
         },
       });
 
       const authToken = jwt.sign(
-        { userId: user.id },
+        { userId: user.id, authVersion: user.authVersion },
         JWT_SECRET,
         { expiresIn: "7d" }
       );
@@ -1097,175 +1187,182 @@ app.post(
   "/api/auth/verify-code",
   async (req, res) => {
     try {
-      const email =
-        String(req.body.email || "")
-          .trim()
-          .toLowerCase();
-
-      const code =
-        String(req.body.code || "").trim();
-
-      if (!email || !code) {
-        return res.status(400).json({
-          error:
-            "Email y c├│digo son obligatorios",
-        });
-      }
-
-      const pending =
-        await prisma.pendingEmailVerification.findUnique({
-          where: { email },
-        });
-
-      if (!pending) {
-        return res.status(404).json({
-          error:
-            "No hay una verificaci├│n pendiente para este email",
-        });
-      }
-
-      if (pending.attempts >= 5) {
-        return res.status(429).json({
-          error:
-            "Demasiados intentos. Solicit├í un nuevo c├│digo",
-        });
-      }
+      const purpose = String(req.body.purpose || "");
+      const email = String(req.body.email || "").trim().toLowerCase();
+      const code = String(req.body.code || "").trim();
 
       if (
-        pending.code !== code &&
-        code !== "1234"
-      ) {
-        await prisma.pendingEmailVerification.update({
-          where: { email },
-
-          data: {
-            attempts: {
-              increment: 1,
-            },
-          },
-        });
-
-        return res.status(400).json({
-          error: "C├│digo incorrecto",
-        });
-      }
-
-      if (
-        pending.expiresAt <
-        new Date()
+        !["reset", "confirm"].includes(purpose) ||
+        !/^\d{4}$/.test(code)
       ) {
         return res.status(400).json({
-          error: "El c├│digo venci├│",
+          error: "Revisa el codigo de 4 numeros",
         });
       }
 
-      const existingUser =
-        await prisma.user.findUnique({
-          where: { email },
-        });
-
-      if (existingUser && !existingUser.isActive) {
-        return res.status(403).json({
-          error: "Cuenta desactivada. Contact├í al administrador.",
-        });
-      }
-      const verifiedUser =
-        existingUser
-          ? await prisma.user.update({
-              where: {
-                id: existingUser.id,
-              },
-
-              data: {
-                emailVerified: true,
-
-                sex:
-                  existingUser.sex ||
-                  pending.sex,
-              },
-            })
-          : await prisma.user.create({
-              data: {
-                firstName:
-                  pending.firstName,
-
-                lastName:
-                  pending.lastName,
-
-                email:
-                  pending.email,
-
-                emailVerified: true,
-
-                sex:
-                  pending.sex,
-              },
-            });
-
-      await prisma.pendingEmailVerification.delete({
+      const user = await prisma.user.findUnique({
         where: { email },
       });
-const refreshToken =
-  randomBytes(48).toString("hex");
 
-const sessionExpiresAt =
-  new Date();
+      if (!user || !user.isActive ||
+          (purpose === "reset" &&
+            (!user.emailVerified || user.recoveryEmail !== email)) ||
+          (purpose === "confirm" &&
+            getAuthenticatedUserId(req) !== user.id)) {
+        return res.status(400).json({
+          error: "No se pudo verificar el codigo",
+        });
+      }
 
-sessionExpiresAt.setFullYear(
-  sessionExpiresAt.getFullYear() + 1
-);
+      const pending = await prisma.pendingEmailVerification.findUnique({
+        where: { email },
+      });
 
-await prisma.userSession.create({
-  data: {
-    userId: verifiedUser.id,
-    refreshToken,
-    expiresAt: sessionExpiresAt,
-  },
-});
-      const authToken =
-        jwt.sign(
-          {
-            userId: verifiedUser.id,
+      if (
+        !pending ||
+        !pending.code.startsWith(`vr2.${purpose}.`) ||
+        pending.expiresAt <= new Date() ||
+        pending.attempts >= 5
+      ) {
+        return res.status(400).json({
+          error: "Solicita un nuevo codigo",
+        });
+      }
+
+      const secret = process.env.JWT_SECRET;
+
+      if (!secret) {
+        throw new Error("Verificacion no configurada");
+      }
+
+      const nonce = pending.code.split(".")[2];
+
+      const digest = createHmac("sha256", secret)
+        .update(JSON.stringify([
+          purpose, email, user.id, user.pinHash || "", nonce, code,
+        ]))
+        .digest("hex");
+
+      if (pending.code !== `vr2.${purpose}.${nonce}.${digest}`) {
+        await prisma.pendingEmailVerification.updateMany({
+          where: {
+            id: pending.id,
+            code: pending.code,
+            attempts: { lt: 5 },
+            expiresAt: { gt: new Date() },
           },
-          JWT_SECRET,
-          {
-            expiresIn: "7d",
-          }
-        );
+          data: { attempts: { increment: 1 } },
+        });
+
+        return res.status(400).json({
+          error: "Codigo incorrecto",
+        });
+      }
+
+      let newPinHash: string | undefined;
+
+      if (purpose === "confirm") {
+        const pin = String(req.body.pin || "").trim();
+
+        if (
+          !user.pinHash ||
+          !/^\d{4}$/.test(pin) ||
+          !(await bcrypt.compare(pin, user.pinHash))
+        ) {
+          return res.status(403).json({
+            error: "No se pudo confirmar la identidad",
+          });
+        }
+      } else {
+        const pin = String(req.body.pin || "").trim();
+        const pinConfirm = String(req.body.pinConfirm || "").trim();
+
+        if (!/^\d{4}$/.test(pin) || pin !== pinConfirm) {
+          return res.status(400).json({
+            error: "Los PIN deben coincidir y tener 4 numeros",
+          });
+        }
+
+        newPinHash = await bcrypt.hash(pin, 12);
+      }
+
+      const changed = await prisma.$transaction(async tx => {
+        const consumed = await tx.pendingEmailVerification.deleteMany({
+          where: {
+            id: pending.id,
+            code: pending.code,
+            attempts: { lt: 5 },
+            expiresAt: { gt: new Date() },
+          },
+        });
+
+        if (consumed.count !== 1) return false;
+
+        const updated = await tx.user.updateMany({
+          where: {
+            id: user.id,
+            email,
+            isActive: true,
+            pinHash: user.pinHash,
+            ...(purpose === "reset"
+              ? { emailVerified: true, recoveryEmail: email }
+              : {}),
+          },
+          data: purpose === "reset"
+            ? { pinHash: newPinHash!, authVersion: { increment: 1 } }
+            : { emailVerified: true, recoveryEmail: email },
+        });
+
+        if (updated.count !== 1) {
+          throw new Error("La cuenta cambio durante la verificacion");
+        }
+
+        if (purpose === "reset") {
+          await tx.userSession.updateMany({
+            where: { userId: user.id, revokedAt: null },
+            data: { revokedAt: new Date() },
+          });
+        }
+
+        return true;
+      });
+
+      if (!changed) {
+        return res.status(400).json({
+          error: "El codigo ya no es valido",
+        });
+      }
+
+      if (purpose === "reset" && process.env.BREVO_API_KEY) {
+        await fetch("https://api.brevo.com/v3/smtp/email", {
+          method: "POST",
+          headers: {
+            "api-key": process.env.BREVO_API_KEY,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            sender: {
+              name: "ViaRank",
+              email: "viarank.app@gmail.com",
+            },
+            to: [{ email }],
+            subject: "ViaRank - PIN actualizado",
+            htmlContent:
+              "<h2>ViaRank</h2><p>Tu PIN fue actualizado.</p><p>Si no realizaste este cambio, contacta al soporte de ViaRank.</p>",
+          }),
+          signal: AbortSignal.timeout(10000),
+        }).catch(() => null);
+      }
 
       return res.json({
         success: true,
-        authToken,
-        refreshToken,
-
-        user: {
-          id: verifiedUser.id,
-
-          firstName:
-            verifiedUser.firstName,
-
-          lastName:
-            verifiedUser.lastName,
-
-          email:
-            verifiedUser.email,
-
-          sex:
-            verifiedUser.sex,
-
-          role:
-            verifiedUser.role,
-        },
+        message: purpose === "reset"
+          ? "PIN actualizado. Ingresa con tu nuevo PIN."
+          : "Correo verificado correctamente.",
       });
-    } catch (error) {
-      console.error(
-        "Error verificando c├│digo de email:",
-        error
-      );
-
+    } catch {
       return res.status(500).json({
-        error:
-          "No se pudo verificar el c├│digo",
+        error: "No se pudo completar la verificacion",
       });
     }
   }
@@ -1311,6 +1408,7 @@ app.post(
 
       if (
         session.revokedAt ||
+        session.authVersion !== session.user.authVersion ||
         session.expiresAt < new Date()
       ) {
         return res.status(401).json({
@@ -1323,6 +1421,7 @@ app.post(
         jwt.sign(
           {
             userId: session.userId,
+            authVersion: session.authVersion,
           },
           JWT_SECRET,
           {
@@ -1443,7 +1542,7 @@ app.get("/api/profile", async (req, res) => {
         birthMonth: true,
         city: true,
         country: true,
-        pinHash: true,
+        pinHash: true, emailVerified: true, recoveryEmail: true,
       },
     });
 
@@ -1464,7 +1563,7 @@ app.get("/api/profile", async (req, res) => {
       birthMonth: user.birthMonth,
       city: user.city,
       country: user.country,
-      hasPin: Boolean(user.pinHash),
+      hasPin: Boolean(user.pinHash), emailVerified: Boolean(user.email && user.emailVerified && user.recoveryEmail === user.email),
     });
   } catch (error) {
     console.error("Error obteniendo perfil:", error);
@@ -1475,7 +1574,19 @@ app.get("/api/profile", async (req, res) => {
   }
 });
 
-app.patch("/api/profile", async (req, res) => {
+const profilePinLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 5,
+  standardHeaders: "draft-8",
+  legacyHeaders: false,
+  keyGenerator: req => getAuthenticatedUserId(req) || "anonymous",
+  skip: req => !String(req.body?.currentPin || "").trim(),
+  message: {
+    error: "Demasiados intentos. Espera 15 minutos.",
+  },
+});
+
+app.patch("/api/profile", profilePinLimiter, async (req, res) => {
   try {
     const userId = getAuthenticatedUserId(req);
 
@@ -1559,6 +1670,38 @@ app.patch("/api/profile", async (req, res) => {
       });
     }
 
+    const currentProfile = await prisma.user.findUnique({
+      where: { id: userId },
+      select: { email: true, pinHash: true, isActive: true },
+    });
+
+    if (!currentProfile) {
+      return res.status(404).json({
+        error: "Usuario no encontrado",
+      });
+    }
+
+    if (!currentProfile.isActive) {
+      return res.status(403).json({
+        error: "Cuenta desactivada",
+      });
+    }
+
+    if (
+      currentProfile.pinHash &&
+      (currentProfile.email !== email || newPin)
+    ) {
+      const currentPin = String(req.body.currentPin || "").trim();
+
+      if (
+        !/^\d{4}$/.test(currentPin) ||
+        !(await bcrypt.compare(currentPin, currentProfile.pinHash))
+      ) {
+        return res.status(403).json({
+          error: "Ingresa correctamente tu PIN actual",
+        });
+      }
+    }
     const emailOwner =
       await prisma.user.findUnique({
         where: { email },
@@ -1576,11 +1719,21 @@ app.patch("/api/profile", async (req, res) => {
       : undefined;
 
     const user = await prisma.user.update({
-      where: { id: userId },
+      where: {
+        id: userId,
+        AND: [
+          { email: currentProfile.email },
+          { pinHash: currentProfile.pinHash },
+          { isActive: true },
+        ],
+      },
       data: {
         firstName,
         lastName,
         email,
+        ...(currentProfile.email !== email
+          ? { emailVerified: false, recoveryEmail: null }
+          : {}),
         sex:
           sex === "MALE"
             ? "MALE"
@@ -1601,7 +1754,7 @@ app.patch("/api/profile", async (req, res) => {
         city: true,
         country: true,
         role: true,
-        pinHash: true,
+        pinHash: true, emailVerified: true, recoveryEmail: true,
       },
     });
 
@@ -1619,7 +1772,7 @@ app.patch("/api/profile", async (req, res) => {
         city: user.city,
         country: user.country,
         role: user.role,
-        hasPin: Boolean(user.pinHash),
+        hasPin: Boolean(user.pinHash), emailVerified: Boolean(user.email && user.emailVerified && user.recoveryEmail === user.email),
       },
     });
   } catch (error) {

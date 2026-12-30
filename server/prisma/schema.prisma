@@ -48,6 +48,7 @@ enum ActivitySource {
 
 model User {
   imageActivitySubmissions ImageActivitySubmission[]
+  authVersion Int @default(0)
   intervalsConnection IntervalsConnection?
   id            String  @id @default(cuid())
   stravaId      String? @unique
@@ -58,6 +59,7 @@ model User {
   termsAcceptedAt      DateTime?
   termsAcceptedVersion String?
   emailVerified Boolean @default(false)
+  recoveryEmail String?
   pinHash       String?
 
   profilePicture String?
@@ -91,6 +93,7 @@ model User {
 }
 
 model UserSession {
+  authVersion Int @default(0)
   id           String    @id @default(cuid())
   userId       String
   refreshToken String    @unique
